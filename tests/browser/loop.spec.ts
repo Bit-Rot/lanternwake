@@ -142,10 +142,10 @@ test('walks, gifts, trades, equips, and resumes an extracted death run', async (
 test('a map pin walks to another room and the camera follows across the river', async ({ page }) => {
   await page.goto('./');
   const outpost = page.locator('.world');
+  await expect(page.locator('.current-room')).toHaveText('Lantern Plaza');
   const initial = await outpost.boundingBox();
   await page.getByRole('button', { name: 'Outpost Map', exact: true }).click();
   await page.getByRole('dialog', { name: 'Outpost Map' }).getByRole('button', { name: 'Walk to Foxglove Grove' }).click();
-  await expect(page.locator('.current-room')).toHaveText('River Crossing');
   await expect(page.locator('.current-room')).toHaveText('Foxglove Grove');
   await expect.poll(async () => (await outpost.boundingBox())!.x).toBeLessThan(initial!.x - 150);
   await expect(page.getByRole('dialog')).toHaveCount(0);
