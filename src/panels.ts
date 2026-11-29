@@ -4,17 +4,18 @@ import {
   people, rituals, routes, sigils, zones, type Cost, type Offer, type Route,
 } from './content.ts';
 import { loadoutSize, outcomeLabels, usedGrasp, type Action, type Game } from './game.ts';
-import { quantity } from './inventory.ts';
+import { quantity, startingBackpackCapacity } from './inventory.ts';
 import { button, el, picture } from './elements.ts';
 import { landmarks, rooms, type LandmarkId, type RoomId } from './world.ts';
 import type { Bags } from './bag-view.ts';
 
-export type Page = LandmarkId | 'guide' | 'backpack' | 'journal' | 'loot';
+export type Page = LandmarkId | 'guide' | 'backpack' | 'journal' | 'loot' | 'settings' | 'reset';
 export const panels: Record<Page, string> = {
   gate: 'Run Gate', broker: 'Broker', altar: 'Altar', cauldron: 'Cauldron', stash: 'Stash',
   garden: 'Garden', ledger: 'Delivery Ledger', dice: 'Dice Box', keepsakes: 'Keepsakes',
   familiar: 'Familiar', decorator: 'Decorator', vesper: 'Vesper', ivo: 'Ivo', mara: 'Mara',
   guide: 'Outpost Map', backpack: 'Backpack', journal: 'Journal', loot: 'Run Results',
+  settings: 'Settings', reset: 'Reset progress?',
 };
 
 type PanelConfig = {
@@ -33,6 +34,8 @@ type PanelConfig = {
   setRoute: (route: Route) => void;
   setPlot: (plot: number) => void;
   setDiscard: (discard: boolean) => void;
+  showSettings: (page: 'settings' | 'reset') => void;
+  resetProgress: () => void;
   go: (id: LandmarkId) => void;
   goToRoom: (id: RoomId) => void;
 };
@@ -79,7 +82,16 @@ export function buildPanel(config: PanelConfig): HTMLElement {
       offer.cost, key ? '⚿' : undefined);
   });
 
-  if (page === 'backpack') {
+  if (page === 'settings') {
+    const reset = button('Reset progress', () => config.showSettings('reset'), 'button danger');
+    reset.dataset.focusKey = 'show-reset';
+    content.append(row('Saved game', 'Start a new game with a ' + startingBackpackCapacity + '-slot backpack.', reset));
+  } else if (page === 'reset') {
+    const cancel = button('Cancel', () => config.showSettings('settings'));
+    cancel.dataset.focusKey = 'cancel-reset';
+    content.append(help('This will permanently erase your saved Lanternwake progress in this browser, including your items and unlocks.'),
+      el('div', 'panel-footer', cancel, button('Reset and start over', config.resetProgress, 'button danger')));
+  } else if (page === 'backpack') {
     content.append(bags.view('backpack'));
   } else if (page === 'stash') {
     content.append(help('Store materials here to free backpack space. Withdraw what you need before shopping or gifting.'),

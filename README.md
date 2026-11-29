@@ -12,6 +12,7 @@ Lanternwake is a playable hub prototype for a dice roguelike. Prepare at a river
 - The Broker sells three event keys. A matching encounter can spend a key and add loot. Bad and Okay runs are deaths and destroy any packed keys that remain. Progression resources survive every outcome.
 - Gift a companion two Nectar, then offer their preferred date gift. Equip one keepsake in the cabinet and choose any five unlocked dice at the Dice Box. **Save loadout** confirms your lineup and **Cancel** restores the saved lineup.
 - At the Run Gate, select a route and outcome. Transfer items from the run loot bag to extract them. Your choices and progress are saved in your browser.
+- Use **Settings** next to the game title, then **Reset progress**, to erase your saved game and start with a 10-slot backpack.
 
 ## Develop
 

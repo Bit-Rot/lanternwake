@@ -3,7 +3,7 @@ import './style.css';
 import { Bags, occupied } from './bag-view.ts';
 import { items, type Route } from './content.ts';
 import { button, el, picture } from './elements.ts';
-import { apply, decode, newGame, saveKey, type Action } from './game.ts';
+import { apply, decode, newGame, saveKey, type Action, type Game } from './game.ts';
 import { quantity, startingBackpackCapacity } from './inventory.ts';
 import { buildPanel, panels, type Page } from './panels.ts';
 import { HubScene } from './scene.ts';
@@ -50,9 +50,12 @@ const scene = new HubScene(field, id => open(id));
 const bags = new Bags(dialog, () => state.grids, () => state.backpackCapacity,
   (from, to) => action({ type: 'move', from, to }), repaint);
 
-const crest = el('span', 'crest', '☾');
-crest.setAttribute('aria-hidden', 'true');
-const brand = el('div', 'brand', crest, el('h1', '', 'Lanternwake'));
+const settings = button('', () => open('settings'), 'crest settings-toggle');
+settings.setAttribute('aria-label', 'Settings');
+settings.setAttribute('aria-haspopup', 'dialog');
+settings.title = 'Settings';
+settings.append(el('span', 'menu-lines'));
+const brand = el('div', 'brand', settings, el('h1', '', 'Lanternwake'));
 const trip = el('span', 'trip-count');
 const coins = new Map<string, HTMLElement>();
 const wallet = el('div', 'wallet');
@@ -132,6 +135,8 @@ function repaint() {
       repaint();
       panelBody.querySelector<HTMLButtonElement>(value ? '.danger' : '.panel-footer button')?.focus();
     },
+    showSettings: open,
+    resetProgress,
     go: id => { open(null, false); scene.visit(id); },
     goToRoom: id => { open(null, false); scene.visitRoom(id); },
   }));
@@ -149,6 +154,7 @@ function open(next: Page | null, restore = true) {
   if (state.pending) next = 'loot';
   if (next === page && dialog.open) return;
   if (!page && next && document.activeElement instanceof HTMLElement) focusBack = document.activeElement;
+  const previous = page;
   page = next;
   draftDice = next === 'dice' ? [...state.equipped] : [];
   scene.stop();
@@ -170,10 +176,33 @@ function open(next: Page | null, restore = true) {
   repaint();
   panelBody.scrollTop = 0;
   if (!dialog.open) dialog.showModal();
-  if (close.hidden) {
+  if (next === 'reset' || (next === 'settings' && previous === 'reset')) {
+    const key = next === 'reset' ? 'cancel-reset' : 'show-reset';
+    panelBody.querySelector<HTMLButtonElement>('[data-focus-key="' + key + '"]')?.focus({ preventScroll: true });
+  } else if (close.hidden) {
     dialogTitle.tabIndex = -1;
     dialogTitle.focus({ preventScroll: true });
   } else close.focus({ preventScroll: true });
+}
+
+function switchProfile(next: Game) {
+  state = next;
+  route = 'underworld';
+  scene.returnToCamp();
+  open(null);
+  repaint();
+}
+
+function resetProgress() {
+  if (page !== 'reset') return;
+  const fresh = newGame();
+  try { localStorage.setItem(saveKey, JSON.stringify(fresh)); }
+  catch {
+    notify('Couldn’t reset progress. Browser storage is unavailable.', true);
+    return;
+  }
+  switchProfile(fresh);
+  notify('Progress reset. Your new backpack has ' + fresh.backpackCapacity + ' slots.');
 }
 
 function action(request: Action): boolean {
@@ -203,7 +232,8 @@ function action(request: Action): boolean {
 
 dialog.addEventListener('cancel', event => {
   event.preventDefault();
-  if (!state.pending) open(null);
+  if (page === 'reset') open('settings');
+  else if (!state.pending) open(null);
 });
 window.addEventListener('keydown', event => {
   if (dialog.open || event.repeat || event.metaKey || event.ctrlKey || event.altKey ||
@@ -219,6 +249,10 @@ window.addEventListener('storage', event => {
   if (event.key !== saveKey) return;
   const elsewhere = decode(event.newValue);
   if (!elsewhere) return;
+  if (elsewhere.seed !== state.seed) {
+    switchProfile(elsewhere);
+    return;
+  }
   state = elsewhere;
   if (state.pending) open('loot');
   else if (page === 'loot') open(null);

@@ -186,3 +186,46 @@ test('Bad and Successful runs consume or preserve keys according to the outcome'
   await expect(item(backpack(page), 'pass')).toHaveCount(0);
   await expect(item(backpack(page), 'nectar')).toHaveCount(1);
 });
+
+test('Settings can cancel a reset or replace a 40-slot save with a fresh game', async ({ page }) => {
+  const legacy = { ...newGame(123), backpackCapacity: undefined, trips: 4 };
+  legacy.hearts.ivo = 1;
+  legacy.keepsake = 'star-chart';
+  legacy.grids.backpack.push({ id: 'silver', amount: 7, x: 8, y: 2 });
+  legacy.grids.stash.push({ id: 'cinder', amount: 1, x: 4, y: 3 });
+  const raw = JSON.stringify(legacy);
+  await page.addInitScript(({ key, value }) => {
+    if (!localStorage.getItem(key)) {
+      localStorage.setItem(key, value);
+      localStorage.setItem('other-game-progress', 'keep');
+    }
+  }, { key: saveKey, value: raw });
+  await page.goto('./');
+  const pack = page.getByRole('button', { name: 'Backpack', exact: true });
+  const settings = page.getByRole('button', { name: 'Settings', exact: true });
+  const menu = page.getByRole('dialog', { name: 'Settings' });
+  const confirmation = page.getByRole('dialog', { name: 'Reset progress?' });
+  await expect(pack).toContainText('6 / 40 cells');
+  await settings.click();
+  await menu.getByRole('button', { name: 'Reset progress', exact: true }).click();
+  await expect(confirmation.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await confirmation.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(menu).toBeVisible();
+  expect(await page.evaluate(key => localStorage.getItem(key), saveKey)).toBe(raw);
+
+  await menu.getByRole('button', { name: 'Reset progress', exact: true }).click();
+  await confirmation.getByRole('button', { name: 'Reset and start over' }).click();
+  await expect(confirmation).toHaveCount(0);
+  await expect(settings).toBeFocused();
+  await expect(pack).toContainText('5 / 10 cells');
+  const [saved, unrelated] = await page.evaluate(key => [
+    JSON.parse(localStorage.getItem(key)!), localStorage.getItem('other-game-progress'),
+  ] as const, saveKey);
+  expect(saved).toEqual(newGame(saved.seed));
+  expect(unrelated).toBe('keep');
+  await page.reload();
+  await expect(pack).toContainText('5 / 10 cells');
+  await pack.click();
+  await expect(backpack(page).locator('.grid-cell')).toHaveCount(10);
+  await expect(item(backpack(page), 'silver')).toHaveCount(0);
+});
