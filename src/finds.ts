@@ -34,9 +34,14 @@ type Find = {
 };
 const catalogue = new Map<string, Find>();
 
-export function chooseShape(difficulty: Difficulty, random: () => number, minCells = 2) {
+export function chooseShape(difficulty: Difficulty, random: () => number, minCells = 2, rarity = { uncommon: 0, rare: 0 }) {
+  const [bar, elbow, uncommon, five, six] = difficulties[difficulty].weights;
+  const commonShare = 1 - (rarity.uncommon + rarity.rare) / (bar + elbow);
+  const rareShare = 1 + rarity.rare / (five + six);
+  const weights = [bar * commonShare, elbow * commonShare, uncommon + rarity.uncommon, five * rareShare, six * rareShare];
   let roll = random() * 100;
-  const drawnSize = difficulties[difficulty].weights.findIndex(weight => (roll -= weight) < 0) + 2;
+  const drawn = weights.findIndex(weight => (roll -= weight) < 0);
+  const drawnSize = drawn === -1 ? 6 : drawn + 2;
   const size = Math.max(drawnSize, minCells);
   const options = shapes.map((shape, index) => shape.cells.length === size ? index : -1).filter(index => index !== -1);
   return options[Math.floor(random() * options.length)];

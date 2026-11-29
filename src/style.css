@@ -62,6 +62,8 @@ p, h1, h2, h3 { margin: 0; }
   font-size: 12px; letter-spacing: .04em; transition: background .18s, border-color .18s, color .18s;
 }
 .landmark-icon { font-size: 14px; color: #f5cf9b; line-height: .9; }
+.landmark-locked .landmark-name { border-style: dashed; color: #c4b8cf; }
+.landmark-locked .landmark-icon { color: #a798b7; }
 .landmark-person .landmark-icon { color: #f6a9c7; font-size: 12px; }
 .landmark-gate { z-index: 112; }
 .landmark-gate .landmark-name {
@@ -196,7 +198,7 @@ kbd { font: 700 11px/1 "Segoe UI", sans-serif; padding: 4px 5px; border: 1px sol
 }
 .offer h3, .resource-row h3 { font-size: 16px; font-weight: 750; margin-bottom: 3px; }
 .offer-copy { flex: 1; min-width: 0; }
-.offer-action, .inline-actions { display: flex; align-items: center; justify-content: end; gap: 7px; }
+.offer-action { display: flex; align-items: center; justify-content: end; gap: 7px; }
 .offer-action { flex-wrap: wrap; }
 .price { font-size: 12px; color: var(--gold); text-align: right; max-width: 155px; }
 .price.shortfall { color: #f5aaac; }

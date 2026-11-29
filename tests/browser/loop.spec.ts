@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { resourceText } from '../../src/content.ts';
+import { dice, resourceText } from '../../src/content.ts';
 import { bundleId, findSpec } from '../../src/finds.ts';
 import { apply, newGame, saveKey } from '../../src/game.ts';
 import { insert } from '../../src/inventory.ts';
@@ -44,6 +44,9 @@ test('rotates and packs a find across loot stops, reloads, and scraps it in the 
   await ivo.getByRole('button', { name: 'Gift Nectar' }).click();
   await expect(ivo.getByLabel('1 of 3 hearts')).toBeVisible();
   await close(page);
+  const cauldron = await visit(page, 'Cauldron');
+  await unlock(cauldron, 'Open Keepsakes');
+  await close(page);
   const keepsakes = await visit(page, 'Keepsakes');
   await keepsakes.getByRole('button', { name: 'Equip Star Chart' }).click();
   await close(page);
@@ -79,7 +82,7 @@ test('rotates and packs a find across loot stops, reloads, and scraps it in the 
   await expect(results).toHaveCount(0);
   const scrapper = await visit(page, 'Scrapper');
   await expect(scrapper.getByRole('heading', { name: 'Scrap yield' })).toBeVisible();
-  await expect(scrapper.getByRole('button', { name: 'Expand backpack' })).toBeDisabled();
+  await expect(scrapper.getByRole('button', { name: 'Expand backpack' })).toHaveCount(0);
   await scrapper.getByRole('button', { name: 'Scrap all', exact: true }).click();
   await expect(backpack(page).locator('[data-stack]')).toHaveCount(0);
   const saved = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), saveKey);
@@ -152,7 +155,8 @@ test('keeps keys until the end of a failed run and returns with packed loot', as
 
 test('Settings cancels or resets a migrated game to a fresh 4 × 6 backpack', async ({ page }) => {
   const legacy = {
-    ...newGame(123), version: 1, trips: 4,
+    ...newGame(123), version: 1, trips: 4, equipped: dice.slice(0, 5).map(die => die.id),
+    sigils: {}, grasp: 2, garden: [null, null, null],
     grids: {
       backpack: [{ id: 'silver', amount: 7 }, { id: 'pass', amount: 1 }],
       stash: [{ id: 'cinder', amount: 1 }],
@@ -180,4 +184,80 @@ test('Settings cancels or resets a migrated game to a fresh 4 × 6 backpack', as
   expect(saved).toEqual(newGame(saved.seed));
   await pack.click();
   await expect(backpack(page).locator('.grid-cell')).toHaveCount(24);
+});
+
+const offer = (panel: Locator, name: string) => panel.locator('.offer').filter({
+  has: panel.page().getByRole('heading', { name, exact: true }),
+});
+const unlock = (panel: Locator, name: string) => offer(panel, name).getByRole('button', { name: 'Unlock', exact: true }).click();
+
+test('Cauldron unlocks the Broker and each service separately', async ({ page }) => {
+  const start = newGame(124);
+  Object.assign(start.resources, { fabric: 1, bones: 80 });
+  await saveFixture(page, start);
+  await page.goto('./');
+
+  const lockedBroker = await visit(page, 'Broker');
+  await expect(lockedBroker.getByText(/Unlock at the Cauldron/)).toBeVisible();
+  await lockedBroker.getByRole('button', { name: 'Walk to Cauldron' }).click();
+  const cauldron = page.getByRole('dialog', { name: 'Cauldron', exact: true });
+  await expect(cauldron).toBeVisible({ timeout: 12000 });
+  await expect(offer(cauldron, 'Stock Broker Supplies').getByRole('button', { name: 'Locked' })).toBeDisabled();
+  await unlock(cauldron, 'Summon Broker');
+  await close(page);
+
+  const broker = await visit(page, 'Broker');
+  await expect(broker.getByRole('button', { name: 'Keys', exact: true })).toBeVisible();
+  await expect(broker.getByRole('button', { name: 'Supplies', exact: true })).toHaveCount(0);
+  await expect(broker.getByRole('button', { name: 'Trade', exact: true })).toHaveCount(0);
+  await expect(broker.getByRole('button', { name: 'Buy', exact: true })).toHaveCount(3);
+  await close(page);
+
+  await visit(page, 'Cauldron');
+  await unlock(cauldron, 'Stock Broker Supplies');
+  await unlock(cauldron, 'Open Broker Trade');
+  await close(page);
+  await visit(page, 'Broker');
+  await broker.getByRole('button', { name: 'Supplies', exact: true }).click();
+  await expect(offer(broker, 'Nectar')).toBeVisible();
+  await broker.getByRole('button', { name: 'Trade', exact: true }).click();
+  await expect(broker.getByText(/Bring fish/)).toBeVisible();
+});
+
+test('Altar increases the dice limit and the Dice Box saves any four unlocked dice', async ({ page }) => {
+  const start = newGame(125);
+  start.resources.ashes = 15;
+  await saveFixture(page, start);
+  await page.goto('./');
+  const cauldron = await visit(page, 'Cauldron');
+  await unlock(cauldron, 'Open Dice Box');
+  await unlock(cauldron, 'Awaken Altar');
+  await close(page);
+
+  const diceBox = await visit(page, 'Dice Box');
+  await expect(diceBox.getByRole('status')).toContainText('3 / 3 dice selected');
+  await diceBox.getByRole('button', { name: 'All dice', exact: true }).click();
+  await expect(diceBox.locator('.die-card')).toHaveCount(35);
+  await diceBox.getByRole('button', { name: 'Cancel', exact: true }).click();
+
+  const altar = await visit(page, 'Altar');
+  await offer(altar, 'Wider Hand · Rank 0 / 2').getByRole('button', { name: 'Upgrade' }).click();
+  await expect(offer(altar, 'Wider Hand · Rank 1 / 2')).toContainText('Current 4');
+  await close(page);
+
+  await visit(page, 'Dice Box');
+  await expect(diceBox.getByRole('status')).toContainText('4 / 4 dice selected');
+  await diceBox.getByRole('button', { name: 'Equip Sundial', exact: true }).click();
+  await expect(diceBox.getByRole('button', { name: 'Save loadout', exact: true })).toBeDisabled();
+  await diceBox.getByRole('button', { name: 'Unequip Moth', exact: true }).click();
+  await diceBox.getByRole('button', { name: 'Save loadout', exact: true }).click();
+  await expect(diceBox).toHaveCount(0);
+  const gate = await visit(page, 'Run Gate');
+  await expect(gate.locator('.loadout-die')).toHaveCount(4);
+  await expect(gate.locator('.loadout-die').getByText('Sundial')).toBeVisible();
+  await gate.getByRole('button', { name: 'Simulate Run', exact: true }).click();
+  const results = page.getByRole('dialog', { name: 'Simulated Run' });
+  await results.getByText('Simulated battle and loadout', { exact: true }).click();
+  await expect(results.getByText(/\/ 20 HP/)).toBeVisible();
+  await expect(results.getByText(/Imprint offers/)).toBeVisible();
 });

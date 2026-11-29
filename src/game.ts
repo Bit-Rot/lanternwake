@@ -1,25 +1,33 @@
 
 import {
   broker, crops, decorations, deliveries, dice, familiar, fishId, fishValues, items, keys, kudosTrade, people,
-  rituals, sigils, zones, type Cost, type Goal, type KeyId, type Offer, type Outcome, type PersonId, type Zone,
+  goals, rituals, zones, type Cost, type Goal, type KeyId, type Offer, type Outcome, type PersonId, type Zone,
 } from './content.ts';
 import {
   insert, move, stackAt, startingBackpackCapacity, transferAll, validGrid,
   type BackpackCapacity, type Grids, type Place, type Rotation, type Transfer,
 } from './inventory.ts';
 import { bundleFinds, bundleId, chooseShape, difficulties, findSpec, type Difficulty } from './finds.ts';
+import { baseUpgrades, gardenSlots, imprints, isStationOpen, powers, powerLabel, powerValue, starterRelics,
+  type PowerId, type PowerRanks } from './progression.ts';
 
 export const saveKey = 'lanternwake-progress-v1';
-export const loadoutSize = 5;
 export const outcomeLabels: Record<Outcome, string> = { bad: 'Bad run', okay: 'Okay run', success: 'Successful run' };
 const depth: Record<Outcome, number> = { bad: 1, okay: 2, success: 4 };
 const regionPools: readonly (readonly [Zone, Zone])[] = [
   ['verge', 'city'], ['brine', 'reef'], ['meadow', 'heights'], ['crypt', 'summit'],
 ];
 type RegionMix = 0 | 1;
-const offerById = Object.fromEntries([...broker, ...rituals, ...familiar, ...decorations, ...deliveries].map(offer => [offer.id, offer]));
+export const keyOffers = broker.filter(offer => keys.some(key => offer.id === 'buy-' + key.id));
+export const supplyOffers = broker.filter(offer => !keyOffers.includes(offer));
+const offerById = Object.fromEntries([...broker, ...rituals, ...familiar, ...decorations, ...deliveries, ...baseUpgrades].map(offer => [offer.id, offer]));
+const stationOffers: [string, Offer[]][] = [
+  ['broker', keyOffers], ['broker-supplies', supplyOffers], ['familiar', familiar],
+  ['decorator', decorations], ['ledger', deliveries],
+];
+const offerStations = Object.fromEntries(stationOffers.flatMap(([station, offers]) => offers.map(offer => [offer.id, station])));
 const knownFlags = new Set(Object.values(offerById).flatMap(offer => offer.flag ? [offer.flag] : []));
-const knownGoals: readonly Goal[] = ['return', 'clear', 'key', 'altar', 'bond'];
+const knownGoals = Object.keys(goals) as Goal[];
 const statelessRewards = [
   'Olympian blessing', 'Hermes blessing', 'Centaur Heart', 'Die Reforge', 'Rival Offer', 'Moon Gift',
   'Gold Crowns', 'Path of Stars', 'Pom of Power', 'Soul Tonic',
@@ -27,6 +35,9 @@ const statelessRewards = [
 
 type Plant = { crop: string; ready: number };
 type Parcel = { offer: string; ready: number };
+const initialStats = { successes: 0, deaths: 0, keysUsed: 0, scrapped: 0, largeScrapped: 0, harvests: 0, deliveries: 0, altarRanks: 0 };
+type RelicId = typeof starterRelics[number]['id'];
+type Battle = { health: number; healed: number; rerolled: number; imprints: string[] };
 type Expedition = {
   outcome: Outcome;
   difficulty: Difficulty;
@@ -36,9 +47,11 @@ type Expedition = {
   dice: { id: string; face: string }[];
   keepsake: string | null;
   temporary: string;
+  power?: { recovery: number; rerolls: number; imprints: number; relic: RelicId | null };
+  battle?: Battle;
 };
 export type Game = {
-  version: 2;
+  version: 3;
   seed: number;
   backpackCapacity: BackpackCapacity;
   grids: Grids;
@@ -50,8 +63,8 @@ export type Game = {
   keepsake: string | null;
   flags: string[];
   achievements: Goal[];
-  sigils: Record<string, { rank: number; active: boolean }>;
-  grasp: number;
+  powers: PowerRanks;
+  stats: typeof initialStats;
   garden: (Plant | null)[];
   parcel: Parcel | null;
   pending: Expedition | null;
@@ -60,11 +73,12 @@ export type Action =
   | { type: 'move'; from: Place; to: Place; rotation?: Rotation }
   | ({ type: 'transfer-all' } & Transfer)
   | { type: 'save-dice'; ids: readonly string[] }
-  | { type: 'offer' | 'fish' | 'kudos' | 'equip-keepsake' | 'unlock-sigil' | 'toggle-sigil' | 'rank-sigil'; id: string }
+  | { type: 'offer' | 'fish' | 'kudos' | 'equip-keepsake'; id: string }
+  | { type: 'upgrade-power'; id: PowerId }
   | { type: 'gift'; person: PersonId }
   | { type: 'plant'; slot: number; seed: string }
   | { type: 'harvest'; slot: number }
-  | { type: 'grasp' | 'collect-parcel' }
+  | { type: 'collect-parcel' }
   | { type: 'depart'; outcome: Outcome; difficulty: Difficulty }
   | { type: 'advance'; discard: boolean }
   | { type: 'scrap'; at?: Place }
@@ -73,12 +87,12 @@ export type Result = { state: Game; message: string; ok: boolean };
 
 export function newGame(seed = crypto.getRandomValues(new Uint32Array(1))[0]): Game {
   return {
-    version: 2, seed, backpackCapacity: startingBackpackCapacity, grids: { backpack: [], loot: [] },
+    version: 3, seed, backpackCapacity: startingBackpackCapacity, grids: { backpack: [], loot: [] },
     resources: { bones: 42, ashes: 5, psyche: 3, nectar: 1, 'nightshade-seed': 1 }, clears: [],
     trips: 0,
-    hearts: { vesper: 0, ivo: 0, mara: 0 }, equipped: dice.slice(0, loadoutSize).map(die => die.id),
-    keepsake: null, flags: [], achievements: [], sigils: {}, grasp: 2,
-    garden: [null, null, null], parcel: null, pending: null,
+    hearts: { vesper: 0, ivo: 0, mara: 0 }, equipped: dice.slice(0, powerValue({}, 'dice')).map(die => die.id),
+    keepsake: null, flags: [], achievements: [], powers: {}, stats: { ...initialStats },
+    garden: [null, null, null, null], parcel: null, pending: null,
   };
 }
 
@@ -86,19 +100,24 @@ function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
-function validLoadout(ids: readonly string[], achievements: readonly Goal[]): boolean {
-  return ids.length === loadoutSize && new Set(ids).size === loadoutSize && ids.every(id =>
+function validLoadout(ids: readonly string[], achievements: readonly Goal[], capacity: number): boolean {
+  return ids.length === capacity && new Set(ids).size === capacity && ids.every(id =>
     dice.some(die => die.id === id && (!('goal' in die) || achievements.includes(die.goal))));
 }
 
 type LegacyStack = { id: string; amount: number };
-type Legacy = Omit<Game, 'version' | 'backpackCapacity' | 'grids' | 'resources' | 'clears' | 'pending'> & {
+type LegacyTwo = Omit<Game, 'version' | 'powers' | 'stats'> & {
+  version: 2;
+  sigils: Record<string, { rank: number; active: boolean }>;
+  grasp: number;
+};
+type LegacyOne = Omit<LegacyTwo, 'version' | 'backpackCapacity' | 'grids' | 'resources' | 'clears' | 'pending'> & {
   version: 1;
   grids: Record<'backpack' | 'stash' | 'loot', LegacyStack[]>;
   pending: Omit<Expedition, 'difficulty' | 'stop' | 'stops'> | null;
 };
-function migrate(old: Legacy): Game | null {
-  const next: Game = {
+function migrateLegacyGrids(old: LegacyOne): LegacyTwo | null {
+  const next: LegacyTwo = {
     ...old, version: 2, backpackCapacity: startingBackpackCapacity, grids: { backpack: [], loot: [] },
     resources: {}, clears: old.achievements.includes('clear') ? ['early'] : [],
     pending: old.pending ? { ...old.pending, difficulty: 'early', stop: 0, stops: [[]] } : null,
@@ -113,12 +132,36 @@ function migrate(old: Legacy): Game | null {
   return next;
 }
 
+const legacySigilCosts: Record<string, Cost> = {
+  ember: { ashes: 4 }, bounty: { ashes: 6, cinder: 1 }, echo: { ashes: 8, darkness: 1 },
+};
+function migrateLegacyProgress(old: LegacyTwo): Game | null {
+  const { sigils, grasp, ...rest } = old;
+  if (!isCount(grasp) || grasp < 2 || grasp > 6 || !sigils || Array.isArray(sigils)) return null;
+  const resources = { ...old.resources };
+  const refund = (id: string, amount: number) => { resources[id] = (resources[id] ?? 0) + amount; };
+  for (const [id, sigil] of Object.entries(sigils)) {
+    if (!Object.hasOwn(legacySigilCosts, id) || !isCount(sigil?.rank) || sigil.rank < 1 || sigil.rank > 3) return null;
+    for (const [resource, amount] of Object.entries(legacySigilCosts[id])) refund(resource, amount);
+    if (sigil.rank > 1) refund('moon', sigil.rank * (sigil.rank - 1) / 2);
+  }
+  if (grasp > 2) refund('psyche', grasp * (grasp - 1) - 2);
+  const next: Game = {
+    ...rest, version: 3, resources, powers: { dice: 2 }, garden: [...old.garden, null],
+    flags: [...new Set([...old.flags, ...baseUpgrades.filter(offer => offer.flag !== 'plot-4').map(offer => offer.flag!)])],
+    stats: { ...initialStats, successes: old.clears.length },
+  };
+  checkAchievements(next);
+  return next;
+}
+
 export function decode(raw: string | null): Game | null {
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as Game | Legacy | null;
-    const save = parsed?.version === 1 ? migrate(parsed) : parsed;
-    if (!save || save.version !== 2) return null;
+    const parsed = JSON.parse(raw) as Game | LegacyOne | LegacyTwo | null;
+    const old = parsed?.version === 1 ? migrateLegacyGrids(parsed) : parsed;
+    const save = old?.version === 2 ? migrateLegacyProgress(old) : old;
+    if (!save || save.version !== 3) return null;
     if (![24, 30, 36].includes(save.backpackCapacity) ||
         !isCount(save.seed) ||
         !isCount(save.trips) ||
@@ -132,12 +175,12 @@ export function decode(raw: string | null): Game | null {
         (save.keepsake !== null && !people.some(person => person.keepsake === save.keepsake)) ||
         !Array.isArray(save.flags) || !save.flags.every(flag => knownFlags.has(flag)) ||
         !Array.isArray(save.achievements) || !save.achievements.every(goal => knownGoals.includes(goal)) ||
-        !validLoadout(save.equipped, save.achievements) ||
-        !isCount(save.grasp) || save.grasp < 2 || save.grasp > 6 ||
-        !save.sigils || Array.isArray(save.sigils) || Object.entries(save.sigils).some(([id, sigil]) =>
-          !sigils.some(def => def.id === id) || !isCount(sigil?.rank) ||
-          sigil.rank < 1 || sigil.rank > 3 || typeof sigil.active !== 'boolean') ||
-        usedGrasp(save) > save.grasp || !Array.isArray(save.garden) || save.garden.length !== 3 ||
+        !save.powers || Array.isArray(save.powers) || Object.entries(save.powers).some(([id, rank]) =>
+          !Object.hasOwn(powers, id) || !isCount(rank) || rank > powers[id as PowerId].costs.length) ||
+        !validLoadout(save.equipped, save.achievements, powerValue(save.powers, 'dice')) ||
+        !save.stats || !Object.keys(initialStats).every(id => isCount(save.stats[id as keyof typeof initialStats])) ||
+        baseUpgrades.some(offer => offer.requires && save.flags.includes(offer.flag!) && !save.flags.includes(offer.requires)) ||
+        !Array.isArray(save.garden) || save.garden.length !== 4 ||
         save.garden.some(plant => plant !== null && (!crops.some(crop => crop.crop === plant.crop) || !isCount(plant.ready))) ||
         (save.parcel !== null && (!deliveries.some(offer => offer.id === save.parcel?.offer) || !isCount(save.parcel.ready)))) return null;
     if (save.pending !== null) {
@@ -147,10 +190,19 @@ export function decode(raw: string | null): Game | null {
           !Object.hasOwn(difficulties, run.difficulty) || !isCount(run.stop) ||
           !Array.isArray(run.stops) || run.stops.length > 11 || run.stop >= run.stops.length ||
           !run.stops.every(stop => Array.isArray(stop) && stop.length <= 3 && stop.every(id => typeof id === 'string' && findSpec(id))) ||
-          !Array.isArray(run.dice) || !validLoadout(run.dice.map(roll => roll.id), save.achievements) ||
+          !Array.isArray(run.dice) || !validLoadout(run.dice.map(roll => roll.id), save.achievements, powerValue(save.powers, 'dice')) ||
           !run.dice.every(roll => dice.some(die =>
             die.id === roll.id && die.faces.some(face => face === roll.face))) ||
-          typeof run.temporary !== 'string') return null;
+          typeof run.temporary !== 'string' ||
+          (run.power && (!powers.recovery.values.some(value => value === run.power!.recovery) ||
+            !powers.rerolls.values.some(value => value === run.power!.rerolls) ||
+            !powers.imprints.values.some(value => value === run.power!.imprints) ||
+            (run.power.relic !== null && !starterRelics.some(relic => relic.id === run.power!.relic)) ||
+            !run.battle || !isCount(run.battle.health) || run.battle.health > 20 ||
+            !isCount(run.battle.healed) || run.battle.healed > run.power.recovery ||
+            !isCount(run.battle.rerolled) || run.battle.rerolled > run.power.rerolls ||
+            !Array.isArray(run.battle.imprints) || run.battle.imprints.length !== (run.battle.health ? run.power.imprints : 0) ||
+            !run.battle.imprints.every(imprint => imprints.includes(imprint))))) return null;
     } else if (save.grids.loot.length) return null;
     return save;
   } catch {
@@ -223,11 +275,24 @@ export function regionDrops(mix: RegionMix, outcome: Outcome, index: number, fla
 function earn(state: Game, id: Goal): void {
   if (!state.achievements.includes(id)) state.achievements.push(id);
 }
-function rank(state: Game, id: string): number {
-  return state.sigils[id]?.active ? state.sigils[id].rank : 0;
+export function achievementProgress(state: Game, id: Goal) {
+  const goal = goals[id];
+  if (!('metric' in goal)) return { value: Number(state.achievements.includes(id)), target: 1 };
+  const metrics = {
+    ...state.stats,
+    trips: state.trips,
+    hearts: Object.values(state.hearts).reduce((total, hearts) => total + hearts, 0),
+    mid: Number(state.clears.includes('mid')),
+    hard: Number(state.clears.includes('hard')),
+  };
+  return { value: Math.min(metrics[goal.metric], goal.target), target: goal.target };
 }
-export function usedGrasp(state: Game): number {
-  return sigils.reduce((sum, sigil) => sum + (state.sigils[sigil.id]?.active ? sigil.load : 0), 0);
+function checkAchievements(state: Game) {
+  for (const id of knownGoals) {
+    if (!('metric' in goals[id])) continue;
+    const { value, target } = achievementProgress(state, id);
+    if (value === target) earn(state, id);
+  }
 }
 
 export function unlocked(state: Game, difficulty: Difficulty): boolean {
@@ -247,10 +312,37 @@ function loadStop(state: Game, run: Expedition) {
   if (run.stop === 1 && run.eventKey) {
     state.grids.backpack = state.grids.backpack.filter(stack => stack.id !== run.eventKey);
     earn(state, 'key');
+    state.stats.keysUsed++;
   }
+  if (run.power) simulateBattle(state, run);
   const offers = run.stops[run.stop].map(id => findSpec(id)!);
   offers.sort((a, b) => b.cells.length - a.cells.length);
   return offers.every(find => insert(state.grids.loot, 'loot', find.id));
+}
+
+function simulateBattle(state: Game, run: Expedition) {
+  const power = run.power!;
+  const randomize = random(state.seed + (state.trips + 1) * 3323 + run.stop * 7901);
+  const rollFace = (id: string) => dice.find(die => die.id === id)!.faces[Math.floor(randomize() * 6)];
+  let rerolled = 0;
+  run.dice = state.equipped.map(id => {
+    let face = rollFace(id);
+    if (face === 'Blank' && rerolled < power.rerolls) {
+      face = rollFace(id);
+      rerolled++;
+    }
+    return { id, face };
+  });
+  const finalDefeat = run.outcome !== 'success' && run.stop === run.stops.length - 1;
+  const guard = run.dice.reduce((total, die) => total + Number(die.face.match(/^Guard (\d+)$/)?.[1] ?? 0), 0);
+  const pressure = 2 + 2 * Object.keys(difficulties).indexOf(run.difficulty) + Math.floor(randomize() * 4);
+  const health = finalDefeat ? 0 : Math.max(1, (run.battle?.health ?? 20) - Math.max(0, pressure - guard));
+  const healed = health ? Math.min(20 - health, power.recovery) : 0;
+  const start = Math.floor(randomize() * imprints.length);
+  run.battle = {
+    health: health + healed, healed, rerolled,
+    imprints: health ? Array.from({ length: power.imprints }, (_, index) => imprints[(start + index) % imprints.length]) : [],
+  };
 }
 
 function depart(state: Game, outcome: Outcome, difficulty: Difficulty): string | null {
@@ -273,11 +365,11 @@ function depart(state: Game, outcome: Outcome, difficulty: Difficulty): string |
   if (state.keepsake === 'pressed-leaf') drop(drops, herb);
   if (state.keepsake === 'star-chart') drop(drops, 'psyche', 3);
   if (state.keepsake === 'copper-coin') drop(drops, 'bones', 6);
-  if (rank(state, 'ember')) drop(drops, 'bones', 4 * rank(state, 'ember'));
-  if (rank(state, 'echo')) drop(drops, 'psyche', 2 * rank(state, 'echo'));
-  if (rank(state, 'bounty')) drop(drops, zones[zone].materials[0], rank(state, 'bounty'));
+  const relic = powerValue(state.powers, 'relic') ? starterRelics[Math.floor(randomize() * starterRelics.length)] : null;
+  if (relic) drop(drops, relic.resource, relic.amount);
 
-  const shapeIds = Array.from({ length: tier.steps[outcome] * 2 }, () => chooseShape(difficulty, randomize));
+  const rarity = { uncommon: powerValue(state.powers, 'uncommon'), rare: powerValue(state.powers, 'rare') };
+  const shapeIds = Array.from({ length: tier.steps[outcome] * 2 }, () => chooseShape(difficulty, randomize, 2, rarity));
   const bundles = bundleFinds(shapeIds, Object.fromEntries(drops.map(({ id, amount }) => [id, amount])), randomize);
   const stops = Array.from({ length: tier.steps[outcome] }, (_, i) => bundles.slice(i * 2, i * 2 + 2));
   if (event) {
@@ -287,9 +379,9 @@ function depart(state: Game, outcome: Outcome, difficulty: Difficulty): string |
 
   const run: Expedition = {
     outcome, difficulty, stop: 0, stops, eventKey: event?.id ?? null, keepsake: state.keepsake,
-    dice: state.equipped.map(id => ({
-      id, face: dice.find(die => die.id === id)!.faces[Math.floor(randomize() * 6)],
-    })),
+    dice: [],
+    power: { recovery: powerValue(state.powers, 'recovery'), rerolls: powerValue(state.powers, 'rerolls'),
+      imprints: powerValue(state.powers, 'imprints'), relic: relic?.id ?? null },
     temporary: statelessRewards[(state.trips + depth[outcome] - 1) % statelessRewards.length],
   };
   state.pending = run;
@@ -300,7 +392,10 @@ export function apply(previous: Game, action: Action): Result {
   const fail = (message: string): Result => ({ state: previous, message, ok: false });
   if (previous.pending && action.type !== 'move' && action.type !== 'transfer-all' && action.type !== 'advance') return fail('Finish the run first.');
   const state = structuredClone(previous);
-  const done = (message: string): Result => ({ state, message, ok: true });
+  const done = (message: string): Result => {
+    checkAchievements(state);
+    return { state, message, ok: true };
+  };
   const transact = (cost: Cost, reward: Cost = {}): string | null => {
     if (Object.entries(cost).some(([id, amount]) => (state.resources[id] ?? 0) < amount)) return 'You need more resources.';
     for (const [id, amount] of Object.entries(cost)) state.resources[id] -= amount;
@@ -339,10 +434,12 @@ export function apply(previous: Game, action: Action): Result {
       if (!picked.length) return fail('There are no finds to scrap.');
       for (const stack of picked) {
         const find = findSpec(stack.id)!;
+        if (find.cells.length >= 5) state.stats.largeScrapped++;
         for (const [id, amount] of Object.entries(find.rewards)) {
           state.resources[id] = (state.resources[id] ?? 0) + amount;
         }
       }
+      state.stats.scrapped += picked.length;
       state.grids.backpack = state.grids.backpack.filter(stack => !picked.includes(stack));
       return done(picked.length === 1 ? 'Scrapped one find.' : 'Scrapped ' + picked.length + ' finds.');
     }
@@ -356,8 +453,10 @@ export function apply(previous: Game, action: Action): Result {
       return done('Backpack expanded to ' + upgrade.to + ' cells.');
     }
     case 'offer': {
+      if (!Object.hasOwn(offerById, action.id)) return fail('Unknown offer.');
       const offer = offerById[action.id];
-      if (!offer) return fail('Unknown offer.');
+      const station = offerStations[offer.id];
+      if (station && !isStationOpen(state.flags, station)) return fail('Unlock this service at the Cauldron first.');
       const delayed = deliveries.some(delivery => delivery.id === offer.id);
       const error = offerStatus(offer) ?? (delayed && state.parcel ? 'Collect your current order first.' : null)
         ?? transact(offer.cost, delayed ? undefined : offer.reward);
@@ -368,6 +467,7 @@ export function apply(previous: Game, action: Action): Result {
     }
     case 'fish':
     case 'kudos': {
+      if (!state.flags.includes('broker-trade')) return fail('Unlock Broker Trade at the Cauldron first.');
       const rate = (action.type === 'fish' ? fishValues : kudosTrade)[action.id];
       if (!rate) return fail('The Broker won’t buy this item.');
       const error = transact({ [action.id]: 1 }, { [action.type === 'fish' ? 'bones' : 'kudos']: rate });
@@ -385,50 +485,40 @@ export function apply(previous: Game, action: Action): Result {
       return done(hearts === 2 ? 'A date with ' + person.name + '.' : 'Your bond grew.');
     }
     case 'save-dice': {
-      if (!validLoadout(action.ids, state.achievements)) return fail('Choose five different unlocked dice.');
+      if (!isStationOpen(state.flags, 'dice')) return fail('Open the Dice Box at the Cauldron first.');
+      const capacity = powerValue(state.powers, 'dice');
+      if (!validLoadout(action.ids, state.achievements, capacity)) return fail('Choose ' + capacity + ' different unlocked dice.');
       state.equipped = [...action.ids];
       return done('Loadout saved.');
     }
     case 'equip-keepsake': {
+      if (!isStationOpen(state.flags, 'keepsakes')) return fail('Open Keepsakes at the Cauldron first.');
       const owner = people.find(person => person.keepsake === action.id);
       if (!owner || state.hearts[owner.id] < 1) return fail('Earn this keepsake by giving a gift.');
       state.keepsake = state.keepsake === action.id ? null : action.id;
       return done(state.keepsake ? 'Keepsake equipped.' : 'Keepsake put away.');
     }
-    case 'unlock-sigil': {
-      const sigil = sigils.find(entry => entry.id === action.id);
-      if (!sigil || state.sigils[action.id]) return fail('This sigil is already unlocked.');
-      const error = transact(sigil.cost);
+    case 'upgrade-power': {
+      if (!isStationOpen(state.flags, 'altar')) return fail('Awaken the Altar at the Cauldron first.');
+      if (!Object.hasOwn(powers, action.id)) return fail('Unknown Altar power.');
+      const power = powers[action.id];
+      const rank = state.powers[action.id] ?? 0;
+      const cost = power.costs[rank];
+      if (!cost) return fail('This power is at maximum rank.');
+      const error = transact(cost);
       if (error) return fail(error);
-      state.sigils[sigil.id] = { rank: 1, active: usedGrasp(state) + sigil.load <= state.grasp };
+      state.powers[action.id] = rank + 1;
+      state.stats.altarRanks++;
+      if (action.id === 'dice') {
+        const starter = dice.find(die => !('goal' in die) && !state.equipped.includes(die.id))!;
+        state.equipped.push(starter.id);
+      }
       earn(state, 'altar');
-      return done(sigil.name + ' unlocked.');
-    }
-    case 'toggle-sigil': {
-      const sigil = sigils.find(entry => entry.id === action.id);
-      const progress = state.sigils[action.id];
-      if (!sigil || !progress) return fail('Unlock this sigil first.');
-      if (!progress.active && usedGrasp(state) + sigil.load > state.grasp) return fail('Not enough altar capacity.');
-      progress.active = !progress.active;
-      return done(progress.active ? 'Sigil activated.' : 'Sigil set aside.');
-    }
-    case 'rank-sigil': {
-      const sigil = state.sigils[action.id];
-      if (!sigil || sigil.rank >= 3) return fail('This sigil can’t be raised further.');
-      const error = transact({ moon: sigil.rank });
-      if (error) return fail(error);
-      sigil.rank++;
-      return done('Sigil strengthened.');
-    }
-    case 'grasp': {
-      if (state.grasp >= 6) return fail('The altar is at maximum capacity.');
-      const error = transact({ psyche: state.grasp * 2 });
-      if (error) return fail(error);
-      state.grasp++;
-      return done('Altar capacity increased.');
+      return done(power.name + ' upgraded · ' + powerLabel(action.id, powerValue(state.powers, action.id)) + '.');
     }
     case 'plant': {
-      if (!Number.isInteger(action.slot) || state.garden[action.slot] !== null) return fail('Choose an empty plot.');
+      if (!Number.isInteger(action.slot) || action.slot < 0 || action.slot >= gardenSlots(state.flags) ||
+          state.garden[action.slot] !== null) return fail('Choose an unlocked empty plot.');
       const crop = action.seed === 'mystery-seed' ? crops[(state.trips + action.slot) % crops.length]
         : crops.find(entry => entry.seed === action.seed);
       if (!crop) return fail('Choose a seed to plant.');
@@ -438,18 +528,22 @@ export function apply(previous: Game, action: Action): Result {
       return done('Planted. Advance growth by finishing runs.');
     }
     case 'harvest': {
+      if (!Number.isInteger(action.slot) || action.slot < 0 || action.slot >= gardenSlots(state.flags)) return fail('This plot is locked.');
       const plant = state.garden[action.slot];
       if (!plant || plant.ready > state.trips) return fail('This crop is still growing.');
       const error = transact({}, { [plant.crop]: 1 });
       if (error) return fail(error);
       state.garden[action.slot] = null;
+      state.stats.harvests++;
       return done(items[plant.crop].name + ' harvested.');
     }
     case 'collect-parcel': {
+      if (!isStationOpen(state.flags, 'ledger')) return fail('Open the Ledger at the Cauldron first.');
       if (!state.parcel || state.parcel.ready > state.trips) return fail('Your order is still on the river.');
       const error = transact({}, offerById[state.parcel.offer].reward);
       if (error) return fail(error);
       state.parcel = null;
+      state.stats.deliveries++;
       return done('Parcel collected.');
     }
     case 'depart': {
@@ -467,9 +561,10 @@ export function apply(previous: Game, action: Action): Result {
       state.trips++;
       earn(state, 'return');
       if (run.outcome === 'success') {
+        state.stats.successes++;
         earn(state, 'clear');
         if (!state.clears.includes(run.difficulty)) state.clears.push(run.difficulty);
-      }
+      } else state.stats.deaths++;
       const lost = run.outcome === 'success' ? [] : state.grids.backpack.filter(stack => items[stack.id]?.kind === 'key');
       state.grids.backpack = state.grids.backpack.filter(stack => !lost.includes(stack));
       state.grids.loot = [];

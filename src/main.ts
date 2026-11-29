@@ -7,6 +7,7 @@ import type { Difficulty } from './finds.ts';
 import { apply, decode, newGame, saveKey, type Action, type Game } from './game.ts';
 import { occupied } from './inventory.ts';
 import { buildPanel, panels, type Page } from './panels.ts';
+import { isStationOpen } from './progression.ts';
 import { HubScene } from './scene.ts';
 
 const root = document.querySelector<HTMLElement>('#app')!;
@@ -175,7 +176,7 @@ function open(next: Page | null, restore = true) {
   dialog.dataset.panel = next;
   dialog.classList.toggle('wide', ['loot', 'scrapper', 'dice', 'guide'].includes(next));
   dialogTitle.textContent = panels[next];
-  close.hidden = next === 'loot' || next === 'dice';
+  close.hidden = next === 'loot' || (next === 'dice' && isStationOpen(state.flags, 'dice'));
   repaint();
   panelBody.scrollTop = 0;
   if (!dialog.open) dialog.showModal();

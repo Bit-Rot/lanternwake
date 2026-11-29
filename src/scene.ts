@@ -5,6 +5,7 @@ import {
 } from 'three';
 import { people } from './content.ts';
 import { art, el, picture } from './elements.ts';
+import { isStationOpen } from './progression.ts';
 import { approach, distance, landmarks, pathBetween, rooms, spawn, type LandmarkId, type Point, type RoomId } from './world.ts';
 
 const width = 1536;
@@ -166,6 +167,12 @@ export class HubScene {
   }
 
   update(flags: readonly string[]) {
+    for (const [station, marker] of this.markers) {
+      const locked = !isStationOpen(flags, station);
+      marker.classList.toggle('landmark-locked', locked);
+      if (locked) marker.setAttribute('aria-description', 'Unlock at the Cauldron');
+      else marker.removeAttribute('aria-description');
+    }
     const show = (actor: Actor, visible: boolean) => {
       actor.fallback.hidden = !visible;
       if (actor.sprite) actor.sprite.visible = visible && !!actor.sprite.material.map;

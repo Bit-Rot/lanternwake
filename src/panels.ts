@@ -1,11 +1,12 @@
 
 import {
-  broker, crops, decorations, deliveries, dice, familiar, fishValues, goals, items, keepsakes, keys, kinds, kudosTrade,
-  people, resourceText, rituals, sigils, zones, type Cost, type Offer, type Outcome,
+  crops, decorations, deliveries, dice, familiar, fishValues, goals, items, keepsakes, keys, kinds, kudosTrade,
+  people, resourceText, rituals, zones, type Cost, type Goal, type Offer, type Outcome,
 } from './content.ts';
-import { loadoutSize, outcomeLabels, packUpgrade, unlocked, usedGrasp, type Action, type Game } from './game.ts';
+import { achievementProgress, keyOffers, outcomeLabels, packUpgrade, supplyOffers, unlocked, type Action, type Game } from './game.ts';
 import { difficulties, findSpec, type Difficulty } from './finds.ts';
 import { gridSize, stackAt, startingBackpackCapacity } from './inventory.ts';
+import { baseUpgrades, gardenSlots, isStationOpen, powerIds, powerLabel, powers, powerValue, starterRelics, stationUpgrades } from './progression.ts';
 import { button, el, picture } from './elements.ts';
 import { landmarks, rooms, type LandmarkId, type RoomId } from './world.ts';
 import type { Bags } from './bag-view.ts';
@@ -73,7 +74,7 @@ export function buildPanel(config: PanelConfig): HTMLElement {
     const key = keys.find(entry => offer.reward && entry.id in offer.reward);
     const owned = key && pack.some(stack => stack.id === key.id);
     const locked = offer.requires && !state.flags.includes(offer.requires);
-    const prerequisite = [...rituals, ...familiar].find(entry => entry.flag === offer.requires);
+    const prerequisite = [...baseUpgrades, ...rituals, ...familiar].find(entry => entry.flag === offer.requires);
     const description = locked && prerequisite ? 'Requires ' + prerequisite.name + '. ' + offer.description :
       key ? offer.description + ' ' + key.w + ' × ' + key.h + ' cells.' : offer.description;
     return row(offer.name, description,
@@ -82,7 +83,11 @@ export function buildPanel(config: PanelConfig): HTMLElement {
       offer.cost, key ? '⚿' : undefined);
   });
 
-  if (page === 'settings') {
+  const station = stationUpgrades[page];
+  if (station && !isStationOpen(state.flags, page)) {
+    content.append(row(station.name, 'Unlock at the Cauldron. ' + station.description,
+      button('Walk to Cauldron', () => go('cauldron'), 'button primary'), station.cost, '◇'));
+  } else if (page === 'settings') {
     const reset = button('Reset progress', () => config.showSettings('reset'), 'button danger');
     reset.dataset.focusKey = 'show-reset';
     content.append(row('Saved game', 'Start a new game with a ' + startingBackpackCapacity + '-slot backpack.', reset));
@@ -100,22 +105,14 @@ export function buildPanel(config: PanelConfig): HTMLElement {
       if (!find) continue;
       for (const [id, amount] of Object.entries(find.rewards)) yieldByResource[id] = (yieldByResource[id] ?? 0) + amount;
     }
-    const upgrade = packUpgrade(state);
     const at = bags.selectedPlace();
     const selected = at && stackAt(pack, at.x, at.y);
-    const [width, height] = gridSize('backpack', state.backpackCapacity);
     const overview = el('div', 'scrapper-summary',
       el('section', 'offer', el('div', 'offer-copy', el('h3', '', 'Scrap yield'),
         help(resourceText(yieldByResource) || 'Bring finds back from a run to break them down.')),
       el('div', 'offer-action',
         act('Scrap selected', { type: 'scrap', at }, !selected || !findSpec(selected.id)),
         act('Scrap all', { type: 'scrap' }, !transferable(), 'button primary'))));
-    if (upgrade) {
-      const eligible = state.clears.includes(upgrade.clear);
-      overview.append(row('Expand to ' + upgrade.to / height + ' × ' + height,
-        eligible ? 'Add one column to your backpack.' : 'Clear ' + difficulties[upgrade.clear].name + ' difficulty to unlock.',
-        act('Expand backpack', { type: 'expand-pack' }, !eligible || !canPay(upgrade.cost)), upgrade.cost));
-    } else overview.append(help('Your backpack is fully expanded at ' + width + ' × ' + height + '.'));
     content.append(help('Break down finds to add their resources to your balance.'),
       el('div', 'scrapper-layout', overview, bags.view('backpack')));
   } else if (page === 'guide') {
@@ -130,9 +127,10 @@ export function buildPanel(config: PanelConfig): HTMLElement {
       const list = el('div', 'wayfinder-group');
       for (const site of landmarks.filter(entry => entry.room === room.id)) {
         const control = button('', () => go(site.id), 'wayfinder-row');
+        const description = isStationOpen(state.flags, site.id) ? site.description : 'Unlock at the Cauldron';
         control.setAttribute('aria-label', site.name);
-        control.setAttribute('aria-description', site.description);
-        control.append(el('span', 'aside-glyph', site.glyph), el('span', '', el('strong', '', site.name), el('small', '', site.description)));
+        control.setAttribute('aria-description', description);
+        control.append(el('span', 'aside-glyph', site.glyph), el('span', '', el('strong', '', site.name), el('small', '', description)));
         list.append(control);
       }
       content.append(list);
@@ -141,15 +139,22 @@ export function buildPanel(config: PanelConfig): HTMLElement {
     content.append(tabs(['Achievements', 'Resources']));
     if (tab === 'Resources') content.append(resourceList(state.resources));
     else {
-      for (const [id, goal] of Object.entries(goals)) {
-        const unlocked = state.achievements.some(entry => entry === id);
+      for (const id of Object.keys(goals) as Goal[]) {
+        const goal = goals[id];
+        const earned = state.achievements.includes(id);
+        const { value, target } = achievementProgress(state, id);
         const reward = dice.find(die => 'goal' in die && die.goal === id)!;
-        content.append(row(goal.name, goal.description + ' Unlocks ' + reward.name + '.', el('span', unlocked ? 'badge minted' : 'badge', unlocked ? 'Earned' : 'Locked'), undefined, reward.glyph));
+        content.append(row(goal.name, goal.description + ' Unlocks ' + reward.name + '.',
+          el('span', earned ? 'badge minted' : 'badge', earned ? 'Earned' : value + ' / ' + target), undefined, reward.glyph));
       }
     }
   } else if (page === 'broker') {
-    content.append(help('Purchases draw Bones from your resource balance.'), tabs(['Keys', 'Supplies', 'Trade']));
-    if (tab === 'Trade') {
+    const services = ['Keys'];
+    if (state.flags.includes('broker-supplies')) services.push('Supplies');
+    if (state.flags.includes('broker-trade')) services.push('Trade');
+    const service = services.includes(tab) ? tab : 'Keys';
+    content.append(tabs(services, service));
+    if (service === 'Trade') {
       const goods = Object.keys({ ...fishValues, ...kudosTrade }).filter(id => current(id) > 0);
       if (!goods.length) content.append(help('Bring fish, minerals, plants, or trophies to trade.'));
       for (const id of goods) {
@@ -159,13 +164,23 @@ export function buildPanel(config: PanelConfig): HTMLElement {
           act('Trade one', { type: fish ? 'fish' : 'kudos', id }), undefined, kinds[items[id].kind].glyph));
       }
     } else {
-      const keyTab = tab !== 'Supplies';
-      const stock = broker.filter(offer => offer.id.startsWith('buy-') &&
-        keys.some(key => 'buy-' + key.id === offer.id) === keyTab);
+      const stock = service === 'Supplies' ? supplyOffers : keyOffers;
       content.append(...showOffers(stock, 'Buy'));
     }
   } else if (page === 'cauldron') {
-    content.append(help('Brew reagents, craft gathering tools, and open new services.'), ...showOffers(rituals, 'Craft'));
+    content.append(tabs(['Base upgrades', 'Rituals']));
+    if (tab === 'Rituals') content.append(...showOffers(rituals, 'Craft'));
+    else {
+      content.append(...showOffers(baseUpgrades, 'Unlock'));
+      const upgrade = packUpgrade(state);
+      const [width, height] = gridSize('backpack', state.backpackCapacity);
+      if (upgrade) {
+        const eligible = state.clears.includes(upgrade.clear);
+        content.append(row('Expand backpack to ' + (width + 1) + ' × ' + height,
+          eligible ? 'Add one column to your backpack.' : 'Clear ' + difficulties[upgrade.clear].name + ' difficulty to unlock.',
+          act('Expand backpack', { type: 'expand-pack' }, !eligible || !canPay(upgrade.cost)), upgrade.cost));
+      } else content.append(help('Your backpack is fully expanded at ' + width + ' × ' + height + '.'));
+    }
   } else if (page === 'familiar') {
     content.append(help('Biscuit has a nose for plants and loose change.'), ...showOffers(familiar, 'Offer'));
   } else if (page === 'decorator') {
@@ -181,7 +196,7 @@ export function buildPanel(config: PanelConfig): HTMLElement {
   } else if (page === 'garden') {
     content.append(help('Plant a seed from your resource balance. Each completed run advances every plot.'));
     const plots = el('div', 'plot-list');
-    state.garden.forEach((plant, i) => {
+    state.garden.slice(0, gardenSlots(state.flags)).forEach((plant, i) => {
       const selected = i === plot;
       const control = button('', () => setPlot(i), 'plot');
       control.dataset.focusKey = 'plot-' + i;
@@ -204,23 +219,19 @@ export function buildPanel(config: PanelConfig): HTMLElement {
         act('Plant', { type: 'plant', slot: plot, seed: seed.id }), undefined, '✿'));
     }
   } else if (page === 'altar') {
-    const capacityCost = { psyche: state.grasp * 2 };
-    content.append(row('Altar capacity', usedGrasp(state) + ' of ' + state.grasp + ' capacity used.',
-      act(state.grasp === 6 ? 'Maximum' : 'Increase capacity', { type: 'grasp' }, state.grasp >= 6 || !canPay(capacityCost)),
-      state.grasp >= 6 ? undefined : capacityCost, '⬡'));
-    for (const sigil of sigils) {
-      const progress = state.sigils[sigil.id];
-      const cost = progress ? { moon: progress.rank } : sigil.cost;
-      const controls = progress ? el('div', 'inline-actions',
-        act(progress.active ? 'Set aside' : 'Activate', { type: 'toggle-sigil', id: sigil.id },
-          !progress.active && usedGrasp(state) + sigil.load > state.grasp),
-        progress.rank < 3 ? act('Strengthen', { type: 'rank-sigil', id: sigil.id }, !canPay(cost)) : null)
-        : act('Unlock', { type: 'unlock-sigil', id: sigil.id }, !canPay(cost));
-      content.append(row(sigil.name + (progress ? ' · Rank ' + progress.rank : ''), sigil.load + ' capacity. ' + sigil.description,
-        controls, progress?.rank === 3 ? undefined : cost, sigil.symbol));
+    content.append(help('Purchased ranks are permanent and apply automatically to each run.'));
+    for (const id of powerIds) {
+      const power = powers[id];
+      const rank = state.powers[id] ?? 0;
+      const cost = power.costs[rank];
+      const stats = 'Current ' + powerLabel(id, power.values[rank]) +
+        (cost ? ' · Next ' + powerLabel(id, power.values[rank + 1]) : '');
+      content.append(row(power.name + ' · Rank ' + rank + ' / ' + power.costs.length, power.description + ' ' + stats,
+        act(cost ? 'Upgrade' : 'Max rank', { type: 'upgrade-power', id }, !cost || !canPay(cost)), cost, power.glyph));
     }
   } else if (page === 'dice') {
     const { draftDice, toggleDie, cancelLoadout } = config;
+    const loadoutSize = powerValue(state.powers, 'dice');
     const extra = draftDice.length - loadoutSize;
     const tally = el('strong', 'dice-tally' + (extra > 0 ? ' over-capacity' : ''),
       draftDice.length + ' / ' + loadoutSize + ' dice selected');
@@ -229,10 +240,12 @@ export function buildPanel(config: PanelConfig): HTMLElement {
     cancel.dataset.focusKey = 'cancel-loadout';
     content.append(el('div', 'dice-toolbar', tally, cancel,
       act('Save loadout', { type: 'save-dice', ids: draftDice }, draftDice.length !== loadoutSize, 'button primary')),
-      help(extra > 0 ? 'Unequip ' + extra + (extra === 1 ? ' die' : ' dice') + ' to save.' : 'Choose any five unlocked dice for your next run.'));
+      help(extra > 0 ? 'Unequip ' + extra + (extra === 1 ? ' die' : ' dice') + ' to save.' : 'Choose ' + loadoutSize + ' unlocked dice for your next run.'),
+      tabs(['Unlocked', 'All dice']));
     const list = el('div', 'dice-list');
     for (const die of dice) {
       const locked = 'goal' in die && !state.achievements.includes(die.goal);
+      if (locked && tab !== 'All dice') continue;
       const equipped = draftDice.includes(die.id);
       const toggle = button(locked ? 'Locked' : (equipped ? 'Unequip ' : 'Equip ') + die.name,
         () => toggleDie(die.id), 'button', locked);
@@ -284,6 +297,7 @@ export function buildPanel(config: PanelConfig): HTMLElement {
     content.append(stop);
     if (activeKey) content.append(el('p', 'run-note', activeKey.name + ' spent. ' + activeKey.event));
     const worn = keepsakes.find(gear => gear.id === run.keepsake);
+    const relic = starterRelics.find(entry => entry.id === run.power?.relic);
     content.append(el('div', 'transfer-actions',
       act('Take what fits', { type: 'transfer-all', from: 'loot', to: 'backpack' }, remaining === 0),
       act('Move all to room', { type: 'transfer-all', from: 'backpack', to: 'loot' }, !transferable())),
@@ -300,8 +314,12 @@ export function buildPanel(config: PanelConfig): HTMLElement {
           else action({ type: 'advance', discard: false });
         }, 'button primary'));
     }
-    content.append(footer, el('details', 'run-report', el('summary', '', 'Loadout and run details'),
+    content.append(footer, el('details', 'run-report', el('summary', '', 'Simulated battle and loadout'),
       loadout(run.dice.map(die => die.id), run.keepsake, run.dice.map(die => die.face)),
+      run.battle ? help(run.battle.health + ' / 20 HP · ' + run.battle.healed + ' recovered · ' +
+        run.battle.rerolled + ' / ' + run.power?.rerolls + ' rerolls used') : null,
+      run.battle?.imprints.length ? help('Imprint offers · ' + run.battle.imprints.join(', ')) : null,
+      relic ? help('Starter relic · ' + relic.name + ' added ' + resourceText({ [relic.resource]: relic.amount }) + ' to this run’s loot.') : null,
       help(run.temporary + ' appeared during this run.'), worn ? help(worn.description) : null));
   } else {
     const person = people.find(entry => entry.id === page);

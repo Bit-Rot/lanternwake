@@ -9,12 +9,14 @@ Lanternwake is a playable hub prototype for a dice roguelike. Prepare at a river
 
 - Click or tap the ground to move across the plaza and the four neighboring areas. Press **M** to choose a destination or station on the Outpost Map. **J** opens the Journal.
 - Press **B** to open the 4 × 6 backpack. Drag finds, or select one and choose a destination. Press **R** or use **Rotate** to turn a selected piece. Arrow keys move focus within a grid.
-- The Broker sells three event keys. A matching encounter can spend a key and add loot. Bad and Okay runs are deaths and destroy any packed keys that remain. Progression resources survive every outcome.
-- Gift a companion two Nectar, then offer their preferred date gift. Equip one keepsake in the cabinet and choose any five unlocked dice at the Dice Box. **Save loadout** confirms your lineup and **Cancel** restores the saved lineup.
+- The Cauldron, Run Gate, Scrapper, and companions are available from the start. Use **Base upgrades** at the Cauldron to open stations, expand the garden from one plot to four, and add Broker services. **Rituals** holds gathering tools and recipes.
+- The Broker’s first shop sells three event keys. Unlock **Supplies** and **Trade** separately at the Cauldron. A matching encounter can spend a key and add loot. Bad and Okay runs destroy any packed keys that remain. Progression resources survive every outcome.
+- Gift a companion two Nectar, then offer their preferred date gift. Unlock the cabinet to equip a keepsake. Start with three equipped dice and unlock the Dice Box to swap them. The Journal tracks achievements for 30 additional dice. **Save loadout** confirms your lineup and **Cancel** restores the saved lineup.
+- Unlock the Altar to buy permanent ranks for healing after battle, rerolls, Uncommon and Rare find rates, more equipped dice, a random starter relic, and imprint offers. Wider Hand raises the dice limit from three to four to five. Loot stops show the simulated battle results.
 - At the Run Gate, select a difficulty and outcome, then choose **Simulate Run**. Bad runs have two loot stops at every difficulty. Successful runs have 7, 9, or 11 stops with two finds per stop, plus a possible key event. Advancing leaves that room’s remaining finds behind. Packed finds survive every outcome.
 - Finds can contain several resources. Early runs use the pre-packing resource totals, with material sources from across the old routes. Mid and Hard multiply the common resource budget by 1.25 and 1.5. Shape weight is `n × (n + 1) ÷ 2` for a piece occupying `n` cells, which gives larger finds a greater share of common rewards.
-- The **Scrapper** credits every resource shown on a find. It also offers 5 × 6 and 6 × 6 expansions after clearing Early and Mid runs. Purchases, recipes, and gifts draw from the resource balance.
-- Older saves keep their progress and event keys. Materials from their packs, stashes, and pending loot become part of the resource balance. Use **Settings**, then **Reset progress**, to start a fresh game.
+- The **Scrapper** credits every resource shown on a find. The Cauldron offers 5 × 6 and 6 × 6 backpack expansions after clearing Early and Mid runs. Purchases, recipes, and gifts draw from the resource balance.
+- Older saves retain their open stations, three garden plots, and five equipped dice. Paid sigil and Grasp costs return to the resource balance. Legacy materials from the old stash and bag system also become part of the resource balance. Use **Settings**, then **Reset progress**, to start a fresh game.
 
 ## Develop
 
