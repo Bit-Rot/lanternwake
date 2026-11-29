@@ -5,19 +5,14 @@ import {
 } from 'three';
 import { people } from './content.ts';
 import { art, el, picture } from './elements.ts';
-import { approach, distance, landmarks, pathBetween, roomAt, rooms, spawn, type LandmarkId, type Point, type RoomId } from './world.ts';
+import { approach, distance, landmarks, pathBetween, rooms, spawn, type LandmarkId, type Point, type RoomId } from './world.ts';
 
 const width = 1536;
 const height = 1024;
 const sprites = new TextureLoader();
 type Actor = { fallback: HTMLImageElement; sprite: Sprite | null; width: number; height: number };
 type Walk = { points: Point[]; arrival?: () => void };
-const signs: { x: number; y: number; to: RoomId }[] = [
-  { x: 50, y: 36.2, to: 'sanctum' }, { x: 37.8, y: 45.2, to: 'market' },
-  { x: 62.4, y: 45.2, to: 'grove' }, { x: 50, y: 57.2, to: 'workshop' },
-  { x: 50, y: 25.6, to: 'plaza' }, { x: 27.5, y: 45.2, to: 'plaza' },
-  { x: 72.6, y: 45.2, to: 'plaza' }, { x: 50, y: 69.5, to: 'plaza' },
-];
+const walkingPace = 0.8;
 
 export class HubScene {
   private readonly world = el('div', 'world');
@@ -38,7 +33,6 @@ export class HubScene {
   private scale = 1;
   private left = Number.NaN;
   private top = Number.NaN;
-  private currentRoom: RoomId | undefined;
   private walkingTo: LandmarkId | null = null;
   private facing = 1;
   private reduced = matchMedia('(prefers-reduced-motion: reduce)');
@@ -47,7 +41,6 @@ export class HubScene {
   constructor(
     private readonly host: HTMLElement,
     private readonly onInteract: (id: LandmarkId) => void,
-    private readonly onRoomChange: (name: string) => void,
   ) {
     this.world.append(picture('outpost', 'sanctuary'), this.waypoint, this.nudge);
     this.host.append(this.world);
@@ -71,16 +64,6 @@ export class HubScene {
       marker.style.top = landmark.y + '%';
       marker.addEventListener('click', () => this.visit(landmark.id));
       this.markers.set(landmark.id, marker);
-      this.world.append(marker);
-    }
-    for (const sign of signs) {
-      const room = rooms.find(entry => entry.id === sign.to)!;
-      const marker = el('button', 'room-sign', room.glyph + '  ' + room.name);
-      marker.type = 'button';
-      marker.setAttribute('aria-label', 'Walk to ' + room.name);
-      marker.style.left = sign.x + '%';
-      marker.style.top = sign.y + '%';
-      marker.addEventListener('click', () => this.visitRoom(sign.to));
       this.world.append(marker);
     }
     this.brazier = this.actor('decorator', 37, 56);
@@ -275,7 +258,7 @@ export class HubScene {
     const target = this.active?.points[0];
     if (this.active && target) {
       const span = distance(this.position, target);
-      const stride = 27 * dt;
+      const stride = 27 * walkingPace * dt;
       if (target.x !== this.position.x) this.facing = target.x > this.position.x ? 1 : -1;
       if (span <= stride) {
         this.position = target;
@@ -293,17 +276,12 @@ export class HubScene {
       }
     }
     const walking = this.active && !this.reduced.matches;
-    const lift = walking ? Math.abs(Math.sin(this.elapsed * 14)) * 9 : 0;
-    this.placeActor(this.player, this.position, lift, this.facing, walking ? Math.sin(this.elapsed * 14) * .045 : 0);
+    const step = walking ? Math.sin(this.elapsed * 14 * walkingPace) : 0;
+    this.placeActor(this.player, this.position, Math.abs(step) * 9, this.facing, step * .045);
     this.nudge.style.left = this.position.x + '%';
     this.nudge.style.top = this.position.y + '%';
     if (this.motes && !this.reduced.matches) this.motes.position.set(Math.sin(this.elapsed / 3) * 28, Math.sin(this.elapsed / 2) * 19, 0);
     this.pan(Math.min(1, dt * 7));
-    const room = roomAt(this.position);
-    if (room?.id !== this.currentRoom) {
-      this.currentRoom = room?.id;
-      this.onRoomChange(room?.name ?? 'River Crossing');
-    }
     if (this.populated && !this.world.classList.contains('canvas-unavailable')) this.renderer?.render(this.scene, this.camera);
     requestAnimationFrame(time => this.frame(time));
   }

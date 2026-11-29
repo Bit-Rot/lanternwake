@@ -4,7 +4,7 @@ import { Bags, occupied } from './bag-view.ts';
 import { items, type Route } from './content.ts';
 import { button, el, picture } from './elements.ts';
 import { apply, decode, newGame, saveKey, type Action } from './game.ts';
-import { quantity } from './inventory.ts';
+import { quantity, startingBackpackCapacity } from './inventory.ts';
 import { buildPanel, panels, type Page } from './panels.ts';
 import { HubScene } from './scene.ts';
 
@@ -46,13 +46,13 @@ dialog.append(dialogTop, panelBody, panelMessage);
 root.append(field, hud, bottom, toast, dialog);
 toast.hidden = true;
 
-const roomName = el('p', 'current-room', 'Lantern Plaza');
-const scene = new HubScene(field, id => open(id), name => { roomName.textContent = name; });
-const bags = new Bags(dialog, () => state.grids, (from, to) => action({ type: 'move', from, to }), repaint);
+const scene = new HubScene(field, id => open(id));
+const bags = new Bags(dialog, () => state.grids, () => state.backpackCapacity,
+  (from, to) => action({ type: 'move', from, to }), repaint);
 
 const crest = el('span', 'crest', '☾');
 crest.setAttribute('aria-hidden', 'true');
-const brand = el('div', 'brand', crest, el('div', '', el('h1', '', 'Lanternwake'), roomName));
+const brand = el('div', 'brand', crest, el('h1', '', 'Lanternwake'));
 const trip = el('span', 'trip-count');
 const coins = new Map<string, HTMLElement>();
 const wallet = el('div', 'wallet');
@@ -80,7 +80,7 @@ navigation.append(navButton('Outpost Map', '⌖', 'M', 'guide'), navButton('Jour
 const instructions = el('div', 'move-hint', el('span', 'move-glyph', '◇'),
   el('span', 'mouse-hint', 'Click the ground to move'), el('span', 'touch-hint', 'Tap the ground to move'),
   el('span', 'desktop-only', ' · Click a marker to interact'));
-const packCount = el('small', '', '0 / 40 cells');
+const packCount = el('small');
 const pack = button('', () => open('backpack'), 'pack-button');
 pack.setAttribute('aria-label', 'Backpack');
 pack.setAttribute('aria-keyshortcuts', 'B');
@@ -105,7 +105,8 @@ function updateHud() {
     count.textContent = String(carried);
     count.closest('.wallet-item')?.setAttribute('aria-label', items[id].name + ', ' + carried + ' in backpack');
   }
-  packCount.textContent = occupied(state.grids.backpack) + ' / 40 cells';
+  packCount.textContent = occupied(state.grids.backpack) + ' / ' + state.backpackCapacity + ' cells';
+  dialog.classList.toggle('compact-pack', page === 'backpack' && state.backpackCapacity === startingBackpackCapacity);
   scene.update(state.flags);
 }
 

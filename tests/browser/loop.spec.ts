@@ -38,6 +38,7 @@ test('walks, gifts, trades, equips, and resumes an extracted death run', async (
   page.on('pageerror', error => errors.push(error.message));
   await page.goto('./');
   await expect(page.getByRole('heading', { name: 'Lanternwake' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Backpack', exact: true })).toContainText('5 / 10 cells');
   const player = page.locator('img[src$="/player.webp"]');
   const before = await player.evaluate(element => (element as HTMLElement).style.top);
   const board = await page.locator('.world').boundingBox();
@@ -57,7 +58,6 @@ test('walks, gifts, trades, equips, and resumes an extracted death run', async (
   await close(page);
 
   const cabinet = await visit(page, 'Keepsakes');
-  await expect(page.locator('.current-room')).toHaveText('Copper Workshop');
   await cabinet.getByRole('button', { name: 'Equip Star Chart' }).click();
   await expect(cabinet.getByRole('button', { name: 'Unequip' })).toBeVisible();
   await close(page);
@@ -82,6 +82,7 @@ test('walks, gifts, trades, equips, and resumes an extracted death run', async (
   await cargo.getByRole('button', { name: 'Withdraw all' }).click();
   await expect(item(backpack(page), 'bones')).toHaveAttribute('aria-label', 'Bones, 32');
   await expect(cargo).toBeVisible();
+  await expect(backpack(page).locator('.grid-cell')).toHaveCount(10);
   await close(page);
 
   const altar = await visit(page, 'Altar');
@@ -129,12 +130,14 @@ test('walks, gifts, trades, equips, and resumes an extracted death run', async (
   await expect(results.getByText(/remaining loot stacks behind/)).toBeVisible();
   await results.getByRole('button', { name: 'Keep looting' }).click();
   await results.getByRole('button', { name: 'Take all loot' }).click();
-  await expect(loot(page).locator('[data-stack]')).toHaveCount(0);
+  await expect(results.getByText(/remaining items need more space/i)).toBeVisible();
+  await expect(loot(page).locator('[data-stack]').first()).toBeVisible();
   await results.getByRole('button', { name: 'Move all to loot' }).click();
   await expect(backpack(page).locator('[data-stack]')).toHaveCount(0);
   await results.getByRole('button', { name: 'Take all loot' }).click();
-  await expect(loot(page).locator('[data-stack]')).toHaveCount(0);
+  await expect(loot(page).locator('[data-stack]').first()).toBeVisible();
   await results.getByRole('button', { name: 'Return to outpost' }).click();
+  await results.getByRole('button', { name: 'Leave remaining loot' }).click();
   await expect(results).toHaveCount(0);
   expect(errors).toEqual([]);
 });
@@ -142,11 +145,17 @@ test('walks, gifts, trades, equips, and resumes an extracted death run', async (
 test('a map pin walks to another room and the camera follows across the river', async ({ page }) => {
   await page.goto('./');
   const outpost = page.locator('.world');
-  await expect(page.locator('.current-room')).toHaveText('Lantern Plaza');
+  await expect(page.getByText('Lantern Plaza', { exact: true })).toHaveCount(0);
+  for (const [id, y] of [['dice', 21], ['keepsakes', 21], ['altar', 80], ['cauldron', 75]] as const) {
+    await expect(outpost.locator('[data-landmark="' + id + '"]')).toHaveAttribute('style', new RegExp('top: ' + y + '%'));
+  }
   const initial = await outpost.boundingBox();
   await page.getByRole('button', { name: 'Outpost Map', exact: true }).click();
-  await page.getByRole('dialog', { name: 'Outpost Map' }).getByRole('button', { name: 'Walk to Foxglove Grove' }).click();
-  await expect(page.locator('.current-room')).toHaveText('Foxglove Grove');
+  const map = page.getByRole('dialog', { name: 'Outpost Map' });
+  await expect(map.getByText('Lantern Plaza', { exact: true })).toHaveCount(0);
+  await map.getByRole('button', { name: 'Walk to Foxglove Grove' }).click();
+  const player = page.locator('img[src$="/player.webp"]');
+  await expect.poll(() => player.evaluate(element => (element as HTMLElement).style.left)).toBe('83%');
   await expect.poll(async () => (await outpost.boundingBox())!.x).toBeLessThan(initial!.x - 150);
   await expect(page.getByRole('dialog')).toHaveCount(0);
 });

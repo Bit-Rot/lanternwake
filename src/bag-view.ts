@@ -1,7 +1,7 @@
 
 import { items, kinds } from './content.ts';
 import { button, el, picture } from './elements.ts';
-import { dimensions, stackAt, type Container, type Grid, type Place, type Stack } from './inventory.ts';
+import { gridSize, stackAt, startingBackpackCapacity, type BackpackCapacity, type Container, type Grid, type Place, type Stack } from './inventory.ts';
 
 export const containerLabels = { backpack: 'Backpack', stash: 'Stash', loot: 'Run loot' } as const;
 const containerArt = { backpack: 'pack', stash: 'stash', loot: 'loot' };
@@ -19,6 +19,7 @@ export class Bags {
   constructor(
     private readonly host: HTMLElement,
     private readonly read: () => Grids,
+    private readonly capacity: () => BackpackCapacity,
     private readonly onMove: (from: Place, to: Place) => boolean,
     private readonly refresh: () => void,
   ) {
@@ -49,7 +50,7 @@ export class Bags {
 
   private pointerCell(event: PointerEvent, grid: HTMLElement): Place {
     const container = grid.dataset.grid as Container;
-    const [columns, rows] = dimensions[container];
+    const [columns, rows] = gridSize(container, this.capacity());
     const bounds = grid.getBoundingClientRect();
     const x = Math.min(columns - 1, Math.floor((event.clientX - bounds.left) / bounds.width * columns));
     const y = Math.min(rows - 1, Math.floor((event.clientY - bounds.top) / bounds.height * rows));
@@ -123,7 +124,7 @@ export class Bags {
     if (!step || !(event.target instanceof HTMLButtonElement)) return;
     event.preventDefault();
     const point = this.coordinates(event.target);
-    const [width, height] = dimensions[id];
+    const [width, height] = gridSize(id, this.capacity());
     const grid = this.read()[id];
     const current = stackAt(grid, point.x, point.y);
     for (let x = point.x + step[0], y = point.y + step[1]; x >= 0 && x < width && y >= 0 && y < height; x += step[0], y += step[1]) {
@@ -160,7 +161,7 @@ export class Bags {
     const collection = el('div', 'bags' + (containers.length > 1 ? ' bag-pair' : ''));
     for (const id of containers) {
       const stacks = this.read()[id];
-      const [width, height] = dimensions[id];
+      const [width, height] = gridSize(id, this.capacity());
       const grid = el('div', 'item-grid');
       grid.dataset.grid = id;
       grid.style.setProperty('--cols', String(width));
@@ -188,7 +189,8 @@ export class Bags {
       const heading = el('div', 'bag-heading', picture(containerArt[id], 'bag-art'),
         containers.length > 1 ? el('h3', '', containerLabels[id]) : null,
         el('span', '', occupied(stacks) + ' / ' + width * height + ' cells'));
-      collection.append(el('section', 'bag bag-' + id, heading, grid));
+      const compact = id === 'backpack' && this.capacity() === startingBackpackCapacity;
+      collection.append(el('section', 'bag bag-' + id + (compact ? ' bag-compact' : ''), heading, grid));
     }
     const selected = this.selection && stackAt(this.read()[this.selection.container], this.selection.x, this.selection.y);
     const hint = selected

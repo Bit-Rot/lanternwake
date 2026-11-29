@@ -4,7 +4,10 @@ import {
   rituals, routes, sigils, zones, type Cost, type Goal, type KeyId, type Offer, type Outcome, type PersonId,
   type Route, type Zone,
 } from './content.ts';
-import { insert, move, quantity, spend, trade, transferAll, validGrid, type Container, type Grid, type Place, type Transfer } from './inventory.ts';
+import {
+  insert, legacyBackpackCapacity, move, quantity, spend, startingBackpackCapacity, trade, transferAll, validGrid,
+  type BackpackCapacity, type Container, type Grid, type Place, type Transfer,
+} from './inventory.ts';
 
 export const saveKey = 'lanternwake-progress-v1';
 export const loadoutSize = 5;
@@ -32,6 +35,7 @@ type Expedition = {
 export type Game = {
   version: 1;
   seed: number;
+  backpackCapacity: BackpackCapacity;
   grids: Record<Container, Grid>;
   trips: number;
   attempt: Record<Route, number>;
@@ -60,12 +64,15 @@ export type Action =
 export type Result = { state: Game; message: string; ok: boolean };
 
 export function newGame(seed = crypto.getRandomValues(new Uint32Array(1))[0]): Game {
-  const backpack: Grid = [];
-  for (const [id, amount] of Object.entries({ bones: 42, ashes: 5, psyche: 3, nectar: 1, 'nightshade-seed': 1 })) {
-    insert(backpack, 'backpack', id, amount);
-  }
+  const backpack: Grid = [
+    { id: 'bones', amount: 42, x: 0, y: 0 },
+    { id: 'ashes', amount: 5, x: 1, y: 0 },
+    { id: 'psyche', amount: 3, x: 2, y: 0 },
+    { id: 'nectar', amount: 1, x: 0, y: 1 },
+    { id: 'nightshade-seed', amount: 1, x: 1, y: 1 },
+  ];
   return {
-    version: 1, seed, grids: { backpack, stash: [], loot: [] },
+    version: 1, seed, backpackCapacity: startingBackpackCapacity, grids: { backpack, stash: [], loot: [] },
     trips: 0, attempt: { underworld: 0, surface: 0 },
     hearts: { vesper: 0, ivo: 0, mara: 0 }, equipped: dice.slice(0, loadoutSize).map(die => die.id),
     keepsake: null, flags: [], achievements: [], sigils: {}, grasp: 2,
@@ -86,9 +93,12 @@ export function decode(raw: string | null): Game | null {
   if (!raw) return null;
   try {
     const save = JSON.parse(raw) as Game;
-    if (!save || save.version !== 1 || !isCount(save.seed) ||
+    if (!save || save.version !== 1) return null;
+    if (!Object.hasOwn(save, 'backpackCapacity')) save.backpackCapacity = legacyBackpackCapacity;
+    if ((save.backpackCapacity !== startingBackpackCapacity && save.backpackCapacity !== legacyBackpackCapacity) ||
+        !isCount(save.seed) ||
         !isCount(save.trips) || !isCount(save.attempt?.underworld) || !isCount(save.attempt?.surface) ||
-        !save.grids || !validGrid(save.grids.backpack, 'backpack') ||
+        !save.grids || !validGrid(save.grids.backpack, 'backpack', save.backpackCapacity) ||
         !validGrid(save.grids.stash, 'stash') || !validGrid(save.grids.loot, 'loot') ||
         !people.every(person => isCount(save.hearts?.[person.id]) && save.hearts[person.id] <= 3) ||
         !Array.isArray(save.equipped) ||
@@ -237,7 +247,7 @@ export function apply(previous: Game, action: Action): Result {
   const state = structuredClone(previous);
   const done = (message: string): Result => ({ state, message, ok: true });
   const transact = (cost: Cost, reward?: Cost): string | null => {
-    const result = trade(state.grids.backpack, cost, reward);
+    const result = trade(state.grids.backpack, cost, reward, state.backpackCapacity);
     if (typeof result === 'string') return result;
     state.grids.backpack = result;
     return null;
@@ -255,13 +265,14 @@ export function apply(previous: Game, action: Action): Result {
 
   switch (action.type) {
     case 'move': {
-      const error = unavailable(action.from.container, action.to.container) ?? move(state.grids, action.from, action.to);
+      const error = unavailable(action.from.container, action.to.container) ??
+        move(state.grids, action.from, action.to, state.backpackCapacity);
       return error ? fail(error) : done('Item moved.');
     }
     case 'transfer-all': {
       const error = unavailable(action.from, action.to);
       if (error) return fail(error);
-      const { moved, keysStayed, ranOutOfSpace } = transferAll(state.grids, action);
+      const { moved, keysStayed, ranOutOfSpace } = transferAll(state.grids, action, state.backpackCapacity);
       const notes = [ranOutOfSpace ? 'Remaining items need more space.' : '', keysStayed ? 'Event keys stayed in your backpack.' : '']
         .filter(Boolean).join(' ');
       if (!moved) return fail(notes || 'This container is empty.');

@@ -31,8 +31,8 @@ export type RoomId = typeof rooms[number]['id'];
 
 export const landmarks = [
   { id: 'gate', name: 'Run Gate', description: 'Simulate an expedition', x: 50, y: 15.7, height: 60, width: 70, glyph: '✧', room: 'sanctum' },
-  { id: 'altar', name: 'Altar', description: 'Unlock and equip sigils', x: 59, y: 21, height: 67, width: 43, glyph: '✹', room: 'sanctum' },
-  { id: 'cauldron', name: 'Cauldron', description: 'Perform rites and craft tools', x: 41, y: 21, height: 62, width: 53, glyph: '✶', room: 'sanctum' },
+  { id: 'dice', name: 'Dice Box', description: 'Inspect and equip starter dice', x: 41, y: 21, height: 55, width: 57, glyph: '⚄', room: 'sanctum' },
+  { id: 'keepsakes', name: 'Keepsakes', description: 'Equip a companion’s gift', x: 59, y: 21, height: 65, width: 56, glyph: '◈', room: 'sanctum' },
   { id: 'broker', name: 'Broker', description: 'Trade and buy event keys', x: 13, y: 39.5, height: 68, width: 64, glyph: '✦', room: 'market' },
   { id: 'ledger', name: 'Ledger', description: 'Order deliveries', x: 22, y: 41.2, height: 52, width: 33, glyph: '▤', room: 'market' },
   { id: 'ivo', name: 'Ivo', description: 'Talk to the cartographer', x: 43, y: 43, height: 75, width: 30, glyph: '♥', room: 'plaza' },
@@ -42,8 +42,8 @@ export const landmarks = [
   { id: 'garden', name: 'Garden', description: 'Plant and harvest reagents', x: 87, y: 39, height: 43, width: 57, glyph: '❧', room: 'grove' },
   { id: 'familiar', name: 'Familiar', description: 'Bond with Biscuit', x: 89, y: 46.5, height: 54, width: 37, glyph: '✿', room: 'grove' },
   { id: 'mara', name: 'Mara', description: 'Talk to the smith', x: 61, y: 76, height: 75, width: 30, glyph: '♥', room: 'workshop' },
-  { id: 'dice', name: 'Dice Box', description: 'Inspect and equip starter dice', x: 41.6, y: 75, height: 55, width: 57, glyph: '⚄', room: 'workshop' },
-  { id: 'keepsakes', name: 'Keepsakes', description: 'Equip a companion’s gift', x: 53.8, y: 80, height: 65, width: 56, glyph: '◈', room: 'workshop' },
+  { id: 'cauldron', name: 'Cauldron', description: 'Perform rites and craft tools', x: 41.6, y: 75, height: 62, width: 53, glyph: '✶', room: 'workshop' },
+  { id: 'altar', name: 'Altar', description: 'Unlock and equip sigils', x: 53.8, y: 80, height: 67, width: 43, glyph: '✹', room: 'workshop' },
 ] as const satisfies readonly ({ id: string; name: string; description: string; height: number; width: number; glyph: string; room: RoomId } & Point)[];
 export type Landmark = typeof landmarks[number];
 export type LandmarkId = Landmark['id'];

@@ -7,8 +7,8 @@ Lanternwake is a playable hub prototype for a dice roguelike. Prepare at a river
 
 ## Play
 
-- Click or tap the ground to move across the plaza and the four neighboring areas. Follow the bridge signs, or press **M** and choose a room or station on the Outpost Map. **J** opens the Journal.
-- Press **B** to open the 10 × 4 backpack. Drag items, or select an item and select a destination. Arrow keys move focus within a grid. Use the bulk buttons at the Stash and in run results to move what fits. Overflow stays in its source bag and event keys stay in the backpack. Purchases, recipes, and gifts use the items you have on hand.
+- Click or tap the ground to move across the plaza and the four neighboring areas. Press **M** to choose a destination or station on the Outpost Map. **J** opens the Journal.
+- Press **B** to open the backpack. New saves start with a 5 × 2 grid and existing saves keep their 10 × 4 grid. Drag items, or select an item and a destination. Arrow keys move focus within a grid. Use the bulk buttons at the Stash and in run results to move what fits. Overflow stays in its source bag and event keys stay in the backpack. Purchases, recipes, and gifts use the items you have on hand.
 - The Broker sells three event keys. A matching encounter can spend a key and add loot. Bad and Okay runs are deaths and destroy any packed keys that remain. Progression resources survive every outcome.
 - Gift a companion two Nectar, then offer their preferred date gift. Equip one keepsake in the cabinet and choose any five unlocked dice at the Dice Box. **Save loadout** confirms your lineup and **Cancel** restores the saved lineup.
 - At the Run Gate, select a route and outcome. Transfer items from the run loot bag to extract them. Your choices and progress are saved in your browser.

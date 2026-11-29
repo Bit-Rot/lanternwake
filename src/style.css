@@ -75,14 +75,14 @@ p, h1, h2, h3 { margin: 0; }
 .landmark:hover .landmark-name, .landmark:focus-visible .landmark-name, .landmark.is-target .landmark-name {
   color: #e2fff3; border-color: #a0ebce; background: #233c3d;
 }
-.room-sign, .room-pin {
-  position: absolute; transform: translate(-50%, -50%); z-index: 109;
-  padding: 6px 9px; border-radius: 4px; border: 1px solid #8aa999;
-  background: #172b2bea; color: #e0f3d7; font-size: 12px; font-weight: 700; text-align: center;
+.room-pin {
+  position: absolute; transform: translate(-50%, -50%); z-index: 1;
+  display: grid; place-items: center; width: 34px; height: 34px; padding: 0;
+  border-radius: 50%; border: 1px solid #8aa999;
+  background: #172b2bea; color: #e0f3d7; font-size: 17px;
   box-shadow: 0 2px 8px #070e14cc;
 }
-.room-sign { white-space: nowrap; }
-.room-sign:hover, .room-pin:hover { background: #396456; border-color: var(--mint); }
+.room-pin:hover { background: #396456; border-color: var(--mint); }
 
 .hud {
   position: absolute; z-index: 120; top: 0; left: 0; right: 0; display: grid;
@@ -99,7 +99,6 @@ p, h1, h2, h3 { margin: 0; }
   font: 600 clamp(23px, 2.6vw, 38px)/1 var(--display); letter-spacing: .055em; text-shadow: 0 2px 8px #0b0a16;
   color: #fff0d5;
 }
-.brand p { color: #e0bb87; font-size: 11px; font-weight: 650; letter-spacing: .21em; margin-top: 6px; text-shadow: 0 1px 4px black; text-transform: uppercase; }
 .trip-pill {
   display: flex; align-items: center; gap: 8px; min-height: 33px; margin-top: 2px; padding: 6px 13px;
   border: 1px solid #ac8f7770; color: #efe1cc; background: #1b1927d4; border-radius: 20px; font-size: 12px; font-weight: 600;
@@ -156,6 +155,7 @@ kbd { font: 700 11px/1 "Segoe UI", sans-serif; padding: 4px 5px; border: 1px sol
 }
 .panel[open] { display: flex; flex-direction: column; }
 .panel.wide { width: min(970px, calc(100% - 32px)); }
+.panel.compact-pack { width: min(400px, calc(100% - 16px)); }
 .panel::backdrop { background: #100b1db8; backdrop-filter: blur(3px) brightness(.82); }
 .panel-top {
   display: flex; justify-content: space-between; align-items: center; padding: 17px 21px;
@@ -208,10 +208,8 @@ kbd { font: 700 11px/1 "Segoe UI", sans-serif; padding: 4px 5px; border: 1px sol
   overflow: hidden; border: 1px solid #756685; border-radius: 8px; background: #10191a;
 }
 .room-overview-art { display: block; width: 100%; aspect-ratio: 3 / 2; }
-.room-pin { z-index: 1; max-width: 25%; line-height: 1.15; }
 .wayfinder-group { display: grid; gap: 5px; }
 .eyebrow { color: #e6bb88; text-transform: uppercase; font-size: 11px; letter-spacing: .16em; font-weight: 800; }
-.wayfinder-group h3 { margin: 1px 0 3px; }
 .wayfinder-row {
   display: flex; gap: 9px; align-items: center; padding: 6px 8px; text-align: left; color: #f4e8ed;
   border: 1px solid #51445c; background: #262032; border-radius: 5px;
@@ -223,6 +221,7 @@ kbd { font: 700 11px/1 "Segoe UI", sans-serif; padding: 4px 5px; border: 1px sol
 .bags { display: grid; max-width: 100%; gap: 11px; align-items: start; }
 .bag-pair { grid-template-columns: 1fr 1fr; }
 .bag { min-width: 0; padding: 9px; background: #1a1724; border: 1px solid #786588; border-radius: 6px; }
+.bag-compact { width: min(100%, 320px); }
 .bag-heading { display: flex; align-items: center; gap: 7px; margin: 0 0 7px; }
 .bag-heading h3 { color: #f6dfb9; font: 600 17px/1 var(--display); }
 .bag-heading > span { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; }
@@ -337,7 +336,6 @@ kbd { font: 700 11px/1 "Segoe UI", sans-serif; padding: 4px 5px; border: 1px sol
   .brand { gap: 6px; }
   .crest { width: 34px; height: 34px; font-size: 22px; }
   .brand h1 { font-size: clamp(16px, 4.2vw, 24px); }
-  .brand p { font-size: 8px; letter-spacing: .14em; margin-top: 3px; }
   .trip-pill { display: none; }
   .wallet-item { padding: 7px 4px; min-width: 32px; gap: 2px; justify-content: center; }
   .wallet-glyph { font-size: 13px; }
@@ -357,7 +355,7 @@ kbd { font: 700 11px/1 "Segoe UI", sans-serif; padding: 4px 5px; border: 1px sol
   .landmark-name { font-size: 11px; padding: 4px 6px; gap: 4px; }
   .landmark-icon { font-size: 12px; }
   .landmark-gate .landmark-name { padding: 6px 8px; }
-  .room-sign, .room-pin { font-size: 10px; padding: 5px; }
+  .room-pin { width: 32px; height: 32px; font-size: 15px; }
   .panel, .panel.wide { width: calc(100% - 16px); max-height: calc(100dvh - 18px); }
   .panel-top { padding: 10px 12px; }
   .panel-content { padding: 12px; gap: 8px; }

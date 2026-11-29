@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { broker, crops, decorations, deliveries, familiar, fishValues, items, keys, kudosTrade, people, rituals, routes, sigils } from '../src/content.ts';
 import { apply, decode, newGame, regionDrops, type Action, type Game } from '../src/game.ts';
-import { dimensions, insert, quantity, stackAt, type Stack } from '../src/inventory.ts';
+import { gridSize, insert, quantity, stackAt, type Stack } from '../src/inventory.ts';
 import { approach, distance, landmarks, pathBetween, roomAt, rooms, spawn, walkable } from '../src/world.ts';
 
 function doAction(state: Game, action: Action): Game {
@@ -12,7 +12,10 @@ function doAction(state: Game, action: Action): Game {
   return result.state;
 }
 function give(state: Game, id: string, amount = 1) {
-  assert.ok(insert(state.grids.backpack, 'backpack', id, amount), id);
+  assert.ok(insert(state.grids.backpack, 'backpack', id, amount, state.backpackCapacity), id);
+}
+function legacyGame(seed: number) {
+  return decode(JSON.stringify({ ...newGame(seed), backpackCapacity: undefined }))!;
 }
 function packKeys(state: Game) {
   for (const key of keys) give(state, key.id);
@@ -55,7 +58,7 @@ test('regional pools and station economies cover the permanent catalogue', () =>
 });
 
 test('overlapping, overflowing, and partial stack placements preserve amounts', () => {
-  let game = newGame(1);
+  let game = legacyGame(1);
   give(game, 'seal');
   const seal = game.grids.backpack.find(entry => entry.id === 'seal')!;
   const from = { container: 'backpack', ...seal } as const;
@@ -80,7 +83,7 @@ test('failed purchases do not spend Bones and stashed Bones cannot pay', () => {
   game = doAction(game, { type: 'move', from: { container: 'backpack', x: 0, y: 0 }, to: { container: 'stash', x: 0, y: 0 } });
   assert.equal(apply(game, { type: 'offer', id: 'buy-pass' }).ok, false);
   game = doAction(game, { type: 'move', from: { container: 'stash', x: 0, y: 0 }, to: { container: 'backpack', x: 0, y: 0 } });
-  const [cols, rows] = dimensions.backpack;
+  const [cols, rows] = gridSize('backpack', game.backpackCapacity);
   for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
     if (!stackAt(game.grids.backpack, x, y)) game.grids.backpack.push({ id: 'moly', amount: 1, x, y });
   }
@@ -94,7 +97,7 @@ test('all outcomes, with and without a matching event, resolve key loss once', (
   for (const outcome of ['bad', 'okay', 'success'] as const) {
     const observed = new Set<string | null>();
     for (let seed = 1; seed < 80; seed++) {
-      const initial = newGame(seed);
+      const initial = legacyGame(seed);
       packKeys(initial);
       const game = doAction(initial, { type: 'depart', route: 'underworld', outcome });
       const run = game.pending!;
@@ -169,7 +172,7 @@ test('gifts, altar upgrades, gardening, deliveries and dice loadout persist', ()
 });
 
 test('the most crowded run tables fit and invalid saves are rejected', () => {
-  let base = newGame(16);
+  const base = legacyGame(16);
   base.flags = [...flags, 'hare', 'hare-trained'];
   base.keepsake = 'pressed-leaf';
   base.sigils = { ember: { rank: 3, active: true }, bounty: { rank: 3, active: true }, echo: { rank: 3, active: true } };
@@ -242,11 +245,25 @@ test('bulk transfers merge what fits and retain overflow and event keys', () => 
   assert.equal(stock(game, 'pass'), packedKey);
   const incoming = quantity(game.grids.loot, 'bones');
   give(game, 'bones', 95);
-  for (let y = 0; y < 4; y++) for (let x = 0; x < 10; x++) {
+  const [cols, rows] = gridSize('backpack', game.backpackCapacity);
+  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
     if (!stackAt(game.grids.backpack, x, y)) game.grids.backpack.push({ id: 'lotus', amount: items.lotus.cap, x, y });
   }
   game = doAction(game, { type: 'transfer-all', from: 'loot', to: 'backpack' });
   assert.equal(stock(game, 'bones'), 99);
   assert.equal(quantity(game.grids.loot, 'bones'), incoming - 4);
   assert.deepEqual(decode(JSON.stringify(game)), game);
+});
+
+test('new packs start with ten cells and previous saves keep their grid and items', () => {
+  const starter = newGame(1);
+  assert.equal(starter.backpackCapacity, 10);
+  assert.deepEqual(gridSize('backpack', starter.backpackCapacity), [5, 2]);
+  assert.equal(apply(starter, { type: 'offer', id: 'buy-seal' }).ok, true);
+  const old = legacyGame(1);
+  old.grids.backpack.push({ id: 'seal', amount: 1, x: 8, y: 2 });
+  const loaded = decode(JSON.stringify({ ...old, backpackCapacity: undefined }))!;
+  assert.equal(loaded.backpackCapacity, 40);
+  assert.deepEqual(loaded.grids, old.grids);
+  assert.deepEqual(decode(JSON.stringify(loaded)), loaded);
 });

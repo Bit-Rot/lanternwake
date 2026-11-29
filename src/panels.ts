@@ -91,12 +91,12 @@ export function buildPanel(config: PanelConfig): HTMLElement {
     const overview = el('div', 'room-overview', picture('outpost', 'room-overview-art'));
     content.append(overview);
     for (const room of rooms) {
-      const pin = button(room.name, () => config.goToRoom(room.id), 'room-pin');
+      const pin = button(room.glyph, () => config.goToRoom(room.id), 'room-pin');
       pin.style.left = room.x + '%';
       pin.style.top = room.y + '%';
       pin.setAttribute('aria-label', 'Walk to ' + room.name);
       overview.append(pin);
-      const list = el('div', 'wayfinder-group', el('h3', 'eyebrow', room.name));
+      const list = el('div', 'wayfinder-group');
       for (const site of landmarks.filter(entry => entry.room === room.id)) {
         const control = button('', () => go(site.id), 'wayfinder-row');
         control.setAttribute('aria-label', site.name);
