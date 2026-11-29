@@ -1,4 +1,4 @@
-import { items, kinds } from './content.ts';
+import { items, kinds, resourceText } from './content.ts';
 import { el, button, picture } from './elements.ts';
 import { findSpec } from './finds.ts';
 import {
@@ -191,11 +191,11 @@ export class Bags {
 
   private tiles(id: Container, stack: Stack): HTMLElement[] {
     const find = findSpec(stack.id);
-    const type = (find && currencyMarks[find.resource]) || kinds[inventoryKind(stack.id)];
+    const type = (find && currencyMarks[find.primary]) || kinds[inventoryKind(stack.id)];
     const selected = this.selection?.from;
     const active = id === selected?.container && stackAt(this.read()[id], selected.x, selected.y) === stack;
     const name = inventoryName(stack.id);
-    const details = find ? find.amount + ' ' + items[find.resource].name + ' when scrapped' : items[stack.id].role;
+    const details = find ? resourceText(find.rewards) + ' when scrapped' : items[stack.id].role;
     const cells = footprint(stack.id, stack.rotation);
     return cells.map(([dx, dy], index) => {
       const x = stack.x + dx, y = stack.y + dy;
@@ -206,7 +206,7 @@ export class Bags {
         cell.setAttribute('aria-label', name + ', ' + details);
         cell.setAttribute('aria-pressed', String(active));
         cell.append(el('span', 'item-glyph', type.glyph));
-        if (find) cell.append(el('span', 'item-amount', find.amount));
+        if (find) cell.append(el('span', 'item-amount', find.rewards[find.primary] + (Object.keys(find.rewards).length > 1 ? '+' : '')));
       } else {
         cell.setAttribute('aria-hidden', 'true');
         cell.addEventListener('click', () => this.select({ container: id, x, y }));
@@ -276,7 +276,7 @@ export class Bags {
       const spin = button('Rotate', () => this.turn());
       spin.dataset.focusKey = 'rotate-item';
       hint.append(el('div', 'selection-description', el('strong', '', inventoryName(selected.id)),
-        el('span', '', find ? 'Scraps into ' + find.amount + ' ' + items[find.resource].name : items[selected.id].role)),
+        el('span', '', find ? 'Scraps into ' + resourceText(find.rewards) : items[selected.id].role)),
         preview, spin);
     } else hint.append('Drag items, or select an item and choose a slot. Rotate with R.');
     return el('div', 'bag-content', collection, hint);

@@ -11,8 +11,9 @@ Lanternwake is a playable hub prototype for a dice roguelike. Prepare at a river
 - Press **B** to open the 4 × 6 backpack. Drag finds, or select one and choose a destination. Press **R** or use **Rotate** to turn a selected piece. Arrow keys move focus within a grid.
 - The Broker sells three event keys. A matching encounter can spend a key and add loot. Bad and Okay runs are deaths and destroy any packed keys that remain. Progression resources survive every outcome.
 - Gift a companion two Nectar, then offer their preferred date gift. Equip one keepsake in the cabinet and choose any five unlocked dice at the Dice Box. **Save loadout** confirms your lineup and **Cancel** restores the saved lineup.
-- At the Run Gate, select a route, difficulty, and outcome, then choose **Simulate Run**. The full route offers 7, 9, or 11 loot stops with two finds per stop, plus a possible key event. Advancing leaves that room’s remaining finds behind. Packed finds survive every outcome.
-- At the **Scrapper**, each find yields the triangular number of its occupied cells, multiplied by 1, 1.25, or 1.5 for its difficulty and rounded down. The Scrapper also offers 5 × 6 and 6 × 6 expansions after clearing Early and Mid runs. Purchases, recipes, and gifts draw from the resource balance.
+- At the Run Gate, select a difficulty and outcome, then choose **Simulate Run**. Bad runs have two loot stops at every difficulty. Successful runs have 7, 9, or 11 stops with two finds per stop, plus a possible key event. Advancing leaves that room’s remaining finds behind. Packed finds survive every outcome.
+- Finds can contain several resources. Early runs use the pre-packing resource totals, with material sources from across the old routes. Mid and Hard multiply the common resource budget by 1.25 and 1.5. Shape weight is `n × (n + 1) ÷ 2` for a piece occupying `n` cells, which gives larger finds a greater share of common rewards.
+- The **Scrapper** credits every resource shown on a find. It also offers 5 × 6 and 6 × 6 expansions after clearing Early and Mid runs. Purchases, recipes, and gifts draw from the resource balance.
 - Older saves keep their progress and event keys. Materials from their packs, stashes, and pending loot become part of the resource balance. Use **Settings**, then **Reset progress**, to start a fresh game.
 
 ## Develop

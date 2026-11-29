@@ -1,7 +1,7 @@
 
 import {
   broker, crops, decorations, deliveries, dice, familiar, fishValues, goals, items, keepsakes, keys, kinds, kudosTrade,
-  people, rituals, routes, sigils, zones, type Cost, type Offer, type Outcome, type Route,
+  people, resourceText, rituals, sigils, zones, type Cost, type Offer, type Outcome,
 } from './content.ts';
 import { loadoutSize, outcomeLabels, packUpgrade, unlocked, usedGrasp, type Action, type Game } from './game.ts';
 import { difficulties, findSpec, type Difficulty } from './finds.ts';
@@ -23,7 +23,6 @@ type PanelConfig = {
   state: Game;
   page: Page;
   tab: string;
-  route: Route;
   difficulty: Difficulty;
   outcome: Outcome;
   plot: number;
@@ -34,7 +33,6 @@ type PanelConfig = {
   bags: Bags;
   action: (action: Action) => void;
   setTab: (tab: string) => void;
-  setRoute: (route: Route) => void;
   setDifficulty: (difficulty: Difficulty) => void;
   setOutcome: (outcome: Outcome) => void;
   setPlot: (plot: number) => void;
@@ -46,12 +44,9 @@ type PanelConfig = {
 };
 
 function help(text: string) { return el('p', 'panel-help', text); }
-function costText(cost: Cost) {
-  return Object.entries(cost).map(([id, value]) => value + ' ' + items[id].name).join(' · ');
-}
 
 export function buildPanel(config: PanelConfig): HTMLElement {
-  const { state, page, tab, route, difficulty, outcome, plot, discard, action, setTab, setRoute, setPlot, setDiscard, go, bags } = config;
+  const { state, page, tab, difficulty, outcome, plot, discard, action, setTab, setPlot, setDiscard, go, bags } = config;
   const content = el('div', 'panel-content panel-' + page);
   const pack = state.grids.backpack;
   const current = (id: string) => state.resources[id] ?? 0;
@@ -67,7 +62,7 @@ export function buildPanel(config: PanelConfig): HTMLElement {
     control.dataset.focusKey = 'tab-' + label;
     return control;
   }));
-  const price = (cost: Cost) => el('span', 'price' + (canPay(cost) ? '' : ' shortfall'), costText(cost));
+  const price = (cost: Cost) => el('span', 'price' + (canPay(cost) ? '' : ' shortfall'), resourceText(cost));
   const transferable = () => pack.some(stack => findSpec(stack.id));
   const row = (heading: string, description: string, controls: HTMLElement, cost?: Cost, icon?: string) =>
     el('article', 'offer', icon ? el('span', 'aside-glyph', icon) : null,
@@ -102,7 +97,8 @@ export function buildPanel(config: PanelConfig): HTMLElement {
     const yieldByResource: Record<string, number> = {};
     for (const stack of pack) {
       const find = findSpec(stack.id);
-      if (find) yieldByResource[find.resource] = (yieldByResource[find.resource] ?? 0) + find.amount;
+      if (!find) continue;
+      for (const [id, amount] of Object.entries(find.rewards)) yieldByResource[id] = (yieldByResource[id] ?? 0) + amount;
     }
     const upgrade = packUpgrade(state);
     const at = bags.selectedPlace();
@@ -110,7 +106,7 @@ export function buildPanel(config: PanelConfig): HTMLElement {
     const [width, height] = gridSize('backpack', state.backpackCapacity);
     const overview = el('div', 'scrapper-summary',
       el('section', 'offer', el('div', 'offer-copy', el('h3', '', 'Scrap yield'),
-        help(costText(yieldByResource) || 'Bring finds back from a run to break them down.')),
+        help(resourceText(yieldByResource) || 'Bring finds back from a run to break them down.')),
       el('div', 'offer-action',
         act('Scrap selected', { type: 'scrap', at }, !selected || !findSpec(selected.id)),
         act('Scrap all', { type: 'scrap' }, !transferable(), 'button primary'))));
@@ -257,22 +253,13 @@ export function buildPanel(config: PanelConfig): HTMLElement {
         act(worn ? 'Unequip' : locked ? 'Locked' : 'Equip ' + gear.name, { type: 'equip-keepsake', id: gear.id }, locked), undefined, gear.glyph));
     }
   } else if (page === 'gate') {
-    const choices = el('div', 'route-choices', ...Object.entries(routes).map(([id, data]) => {
-      const control = button('', () => setRoute(id as Route), 'route');
-      control.setAttribute('aria-label', data.name);
-      control.setAttribute('aria-description', data.description);
-      control.setAttribute('aria-pressed', String(route === id));
-      control.dataset.focusKey = 'route-' + id;
-      control.append(el('span', 'aside-glyph', id === 'underworld' ? '☾' : '☀'), el('strong', '', data.name), el('small', '', data.description));
-      return control;
-    }));
     const tiers = el('div', 'run-options', el('h3', 'eyebrow', 'Difficulty'),
       el('div', 'outcomes', ...Object.entries(difficulties).map(([id, tier]) => {
         const available = unlocked(state, id as Difficulty);
         const chip = button(tier.name, () => config.setDifficulty(id as Difficulty), 'button run-choice', !available);
         chip.dataset.focusKey = 'difficulty-' + id;
         chip.setAttribute('aria-pressed', String(id === difficulty));
-        chip.append(el('small', '', available ? tier.steps[outcome] + ' stops · ' + tier.multiplier + '× yield' : 'Clear ' + (id === 'mid' ? 'Early' : 'Mid') + ' first'));
+        chip.append(el('small', '', available ? tier.steps[outcome] + ' stops · ' + tier.multiplier + '× common loot' : 'Clear ' + (id === 'mid' ? 'Early' : 'Mid') + ' first'));
         return chip;
       })));
     const outcomes = el('div', 'run-options', el('h3', 'eyebrow', 'Simulated outcome'),
@@ -282,9 +269,9 @@ export function buildPanel(config: PanelConfig): HTMLElement {
         choice.dataset.focusKey = 'outcome-' + id;
         return choice;
       })));
-    content.append(choices, tiers, outcomes, loadout(state.equipped, state.keepsake));
+    content.append(tiers, outcomes, loadout(state.equipped, state.keepsake));
     if (transferable()) content.append(help('Your backpack still has finds. Visit the Scrapper if you want more room before leaving.'));
-    content.append(el('div', 'panel-footer', act('Simulate Run', { type: 'depart', route, difficulty, outcome }, !unlocked(state, difficulty), 'button primary')));
+    content.append(el('div', 'panel-footer', act('Simulate Run', { type: 'depart', difficulty, outcome }, !unlocked(state, difficulty), 'button primary')));
   } else if (page === 'loot' && state.pending) {
     const run = state.pending;
     const last = run.stop + 1 === run.stops.length;
@@ -293,7 +280,7 @@ export function buildPanel(config: PanelConfig): HTMLElement {
     const badge = el('span', 'badge', difficulties[run.difficulty].name);
     const stop = el('div', 'run-banner run-clear', el('span', 'aside-glyph', '✧'),
       el('div', '', el('strong', '', 'Loot stop ' + (run.stop + 1) + ' of ' + run.stops.length),
-        el('p', '', routes[run.route].name + ' · ' + outcomeLabels[run.outcome])), badge);
+        el('p', '', outcomeLabels[run.outcome])), badge);
     content.append(stop);
     if (activeKey) content.append(el('p', 'run-note', activeKey.name + ' spent. ' + activeKey.event));
     const worn = keepsakes.find(gear => gear.id === run.keepsake);

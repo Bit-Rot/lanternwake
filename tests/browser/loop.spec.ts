@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { findId, findSpec } from '../../src/finds.ts';
+import { resourceText } from '../../src/content.ts';
+import { bundleId, findSpec } from '../../src/finds.ts';
 import { apply, newGame, saveKey } from '../../src/game.ts';
 import { insert } from '../../src/inventory.ts';
 
@@ -49,7 +50,7 @@ test('rotates and packs a find across loot stops, reloads, and scraps it in the 
 
   const gate = await visit(page, 'Run Gate');
   await expect(gate.getByRole('button', { name: /^Mid/ })).toBeDisabled();
-  await gate.getByRole('button', { name: 'Surface', exact: true }).click();
+  await expect(gate.getByRole('button', { name: /Underworld|Surface/i })).toHaveCount(0);
   await expect(gate.locator('.loadout').getByText('Star Chart')).toBeVisible();
   await gate.getByRole('button', { name: 'Simulate Run', exact: true }).click();
   const results = page.getByRole('dialog', { name: 'Simulated Run' });
@@ -60,7 +61,7 @@ test('rotates and packs a find across loot stops, reloads, and scraps it in the 
   const reward = findSpec(id)!;
   if (isMobile) await first.tap();
   else await first.click();
-  await expect(results.getByText(new RegExp('Scraps into ' + reward.amount))).toBeVisible();
+  await expect(results.getByText('Scraps into ' + resourceText(reward.rewards), { exact: true })).toBeVisible();
   await results.getByRole('button', { name: 'Rotate', exact: true }).click();
   await backpack(page).getByRole('button', { name: 'Backpack slot 1', exact: true }).click();
   await expect(item(backpack(page), id)).toHaveCount(1);
@@ -82,7 +83,9 @@ test('rotates and packs a find across loot stops, reloads, and scraps it in the 
   await scrapper.getByRole('button', { name: 'Scrap all', exact: true }).click();
   await expect(backpack(page).locator('[data-stack]')).toHaveCount(0);
   const saved = await page.evaluate(key => JSON.parse(localStorage.getItem(key)!), saveKey);
-  expect(saved.resources[reward.resource]).toBeGreaterThanOrEqual(reward.amount);
+  for (const [resource, amount] of Object.entries(reward.rewards)) {
+    expect(saved.resources[resource]).toBeGreaterThanOrEqual(amount);
+  }
   expect(saved.clears).toEqual(['early']);
   expect(errors).toEqual([]);
 });
@@ -102,8 +105,8 @@ test('a map pin walks to another room and the camera follows across the river', 
 });
 
 test('dragging from inside a find carries the complete shape into the pack', async ({ page }) => {
-  const game = apply(newGame(7), { type: 'depart', route: 'underworld', outcome: 'success', difficulty: 'early' }).state;
-  const zigzag = findId('silver', 'early', 3);
+  const game = apply(newGame(7), { type: 'depart', outcome: 'success', difficulty: 'early' }).state;
+  const zigzag = bundleId(3, { silver: 10, bones: 3 });
   game.grids.loot = [{ id: zigzag, x: 0, y: 0, rotation: 0 }];
   await saveFixture(page, game);
   await page.goto('./');
@@ -127,7 +130,7 @@ test('keeps keys until the end of a failed run and returns with packed loot', as
   for (let seed = 1; seed < 90; seed++) {
     game = newGame(seed);
     insert(game.grids.backpack, 'backpack', 'pass');
-    const trial = apply(game, { type: 'depart', route: 'underworld', outcome: 'bad', difficulty: 'early' });
+    const trial = apply(game, { type: 'depart', outcome: 'bad', difficulty: 'early' });
     if (trial.state.pending?.eventKey === null) break;
   }
   await saveFixture(page, game);
@@ -136,10 +139,12 @@ test('keeps keys until the end of a failed run and returns with packed loot', as
   await gate.getByRole('button', { name: 'Bad run', exact: true }).click();
   await gate.getByRole('button', { name: 'Simulate Run', exact: true }).click();
   const results = page.getByRole('dialog', { name: 'Simulated Run' });
-  await expect(results.getByText('Loot stop 1 of 4')).toBeVisible();
+  await expect(results.getByText('Loot stop 1 of 2')).toBeVisible();
   await expect(item(backpack(page), 'pass')).toHaveCount(1);
   await results.getByRole('button', { name: 'Take what fits' }).click();
-  for (let stop = 1; stop <= 4; stop++) await nextStop(page, stop === 4);
+  await nextStop(page);
+  await expect(results.getByText('Loot stop 2 of 2')).toBeVisible();
+  await nextStop(page, true);
   await page.getByRole('button', { name: 'Backpack', exact: true }).click();
   await expect(item(backpack(page), 'pass')).toHaveCount(0);
   await expect(backpack(page).locator('[data-stack]')).toHaveCount(2);

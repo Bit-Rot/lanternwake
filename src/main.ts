@@ -1,7 +1,7 @@
 
 import './style.css';
 import { Bags } from './bag-view.ts';
-import { items, type Outcome, type Route } from './content.ts';
+import { items, type Outcome } from './content.ts';
 import { button, el, picture } from './elements.ts';
 import type { Difficulty } from './finds.ts';
 import { apply, decode, newGame, saveKey, type Action, type Game } from './game.ts';
@@ -16,7 +16,6 @@ function load() {
 }
 let state = load() ?? newGame();
 let page: Page | null = null;
-let route: Route = 'underworld';
 let difficulty: Difficulty = 'early';
 let outcome: Outcome = 'success';
 let tab = '';
@@ -122,7 +121,7 @@ function repaint() {
   const focusKey = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.focusKey : undefined;
   const scroll = panelBody.scrollTop;
   panelBody.replaceChildren(buildPanel({
-    state, page, tab, route, difficulty, outcome, plot, discard, bags, action,
+    state, page, tab, difficulty, outcome, plot, discard, bags, action,
     draftDice,
     toggleDie: id => {
       if (draftDice.includes(id)) draftDice = draftDice.filter(die => die !== id);
@@ -131,7 +130,6 @@ function repaint() {
     },
     cancelLoadout: () => open(null),
     setTab: value => { tab = value; repaint(); },
-    setRoute: value => { route = value; repaint(); },
     setDifficulty: value => { difficulty = value; repaint(); },
     setOutcome: value => { outcome = value; repaint(); },
     setPlot: value => { plot = value; repaint(); },
@@ -192,7 +190,6 @@ function open(next: Page | null, restore = true) {
 
 function switchProfile(next: Game) {
   state = next;
-  route = 'underworld';
   difficulty = 'early';
   outcome = 'success';
   scene.returnToCamp();

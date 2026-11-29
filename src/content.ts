@@ -1,5 +1,4 @@
 
-export type Route = 'underworld' | 'surface';
 export type Outcome = 'bad' | 'okay' | 'success';
 export type Kind = 'currency' | 'mineral' | 'plant' | 'seed' | 'fish' | 'trophy' | 'reagent' | 'gift' | 'key';
 export type Cost = Readonly<Record<string, number>>;
@@ -92,10 +91,6 @@ export const zones = {
   rift: { name: 'The Fracture', materials: ['darkness', 'flux', 'origin-seed'], trophy: null, fish: ['Gloom Sprat', 'Glass Jelly', 'Void Ray'] },
 } as const;
 export type Zone = keyof typeof zones;
-export const routes: Record<Route, { name: string; description: string; zones: readonly Zone[] }> = {
-  underworld: { name: 'Underworld', description: 'Forests, flooded halls, and the deep crypt.', zones: ['verge', 'brine', 'meadow', 'crypt'] },
-  surface: { name: 'Surface', description: 'Ruined cities, reefs, and the pale summit.', zones: ['city', 'reef', 'heights', 'summit'] },
-};
 export function fishId(zone: Zone, rarity: number) { return 'fish-' + zone + '-' + rarity; }
 export const fishValues: Record<string, number> = {};
 for (const [zone, def] of Object.entries(zones)) {
@@ -114,6 +109,9 @@ export const keys = [
 export type KeyId = typeof keys[number]['id'];
 for (const key of keys) add(key.id, key.name, 'key', 'Automatically spent if its event occurs. Lost on death.', 1, key.w, key.h);
 export const items = Object.fromEntries(catalogue.map(item => [item.id, item])) as Record<string, Item>;
+export function resourceText(resources: Cost): string {
+  return Object.entries(resources).map(([id, count]) => count + ' ' + items[id].name).join(' · ');
+}
 export const kudosTrade = Object.fromEntries(catalogue.filter(item =>
   ['mineral', 'plant', 'trophy'].includes(item.kind) || item.id === 'darkness',
 ).map(item => [item.id, item.kind === 'trophy' ? 5 : item.kind === 'mineral' ? 3 : 2]));
@@ -157,7 +155,7 @@ export const deliveries: Offer[] = [
 ];
 export const familiar: Offer[] = [
   { id: 'adopt', name: 'Bond with Biscuit', description: 'A marsh hare who scavenges one extra herb per run.', cost: { delight: 1 }, flag: 'hare' },
-  { id: 'train', name: 'Train Biscuit', description: 'Biscuit also finds a Bone piece of at least four cells.', cost: { delight: 1, star: 1, wheat: 1 }, flag: 'hare-trained', requires: 'hare' },
+  { id: 'train', name: 'Train Biscuit', description: 'Biscuit adds 5 Bones to the loot offered each run.', cost: { delight: 1, star: 1, wheat: 1 }, flag: 'hare-trained', requires: 'hare' },
 ];
 export const decorations: Offer[] = [
   { id: 'brazier', name: 'Riverlight Brazier', description: 'Light the courtyard with mint flame.', cost: { kudos: 8 }, flag: 'brazier' },
@@ -165,14 +163,14 @@ export const decorations: Offer[] = [
 ];
 
 export const sigils: { id: string; name: string; symbol: string; cost: Cost; load: number; description: string }[] = [
-  { id: 'ember', name: 'Ember', symbol: '✹', cost: { ashes: 4 }, load: 1, description: 'Offers a larger Bone find, up to six cells at rank three.' },
-  { id: 'bounty', name: 'Bounty', symbol: '❧', cost: { ashes: 6, cinder: 1 }, load: 2, description: 'Prioritizes a regional mineral and increases its minimum size with rank.' },
-  { id: 'echo', name: 'Echo', symbol: '◈', cost: { ashes: 8, darkness: 1 }, load: 2, description: 'Offers a larger Psyche find, up to six cells at rank three.' },
+  { id: 'ember', name: 'Ember', symbol: '✹', cost: { ashes: 4 }, load: 1, description: 'Adds 4 Bones per rank to the loot offered each run.' },
+  { id: 'bounty', name: 'Bounty', symbol: '❧', cost: { ashes: 6, cinder: 1 }, load: 2, description: 'Adds 1 regional mineral per rank to the loot offered each run.' },
+  { id: 'echo', name: 'Echo', symbol: '◈', cost: { ashes: 8, darkness: 1 }, load: 2, description: 'Adds 2 Psyche per rank to the loot offered each run.' },
 ];
 export const keepsakes = [
   { id: 'pressed-leaf', name: 'Pressed Leaf', source: 'Vesper', glyph: '❧', description: 'Adds one herb from your route.' },
-  { id: 'star-chart', name: 'Star Chart', source: 'Ivo', glyph: '✧', description: 'Offers a Psyche find of at least four cells.' },
-  { id: 'copper-coin', name: 'Copper Coin', source: 'Mara', glyph: '◉', description: 'Offers a Bone find of at least four cells.' },
+  { id: 'star-chart', name: 'Star Chart', source: 'Ivo', glyph: '✧', description: 'Adds 3 Psyche to the loot offered each run.' },
+  { id: 'copper-coin', name: 'Copper Coin', source: 'Mara', glyph: '◉', description: 'Adds 6 Bones to the loot offered each run.' },
 ] as const;
 export const people = [
   { id: 'vesper', name: 'Vesper', role: 'Night gardener', art: 'vesper', gift: 'baths', keepsake: 'pressed-leaf',
