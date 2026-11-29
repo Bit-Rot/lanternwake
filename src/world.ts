@@ -36,7 +36,7 @@ export const landmarks = [
   { id: 'broker', name: 'Broker', description: 'Trade and buy event keys', x: 13, y: 39.5, height: 68, width: 64, glyph: '✦', room: 'market' },
   { id: 'ledger', name: 'Ledger', description: 'Order deliveries', x: 22, y: 41.2, height: 52, width: 33, glyph: '▤', room: 'market' },
   { id: 'ivo', name: 'Ivo', description: 'Talk to the cartographer', x: 43, y: 43, height: 75, width: 30, glyph: '♥', room: 'plaza' },
-  { id: 'stash', name: 'Stash', description: 'Store and retrieve materials', x: 55.5, y: 50.7, height: 48, width: 58, glyph: '▣', room: 'plaza' },
+  { id: 'scrapper', name: 'Scrapper', description: 'Process finds and expand your backpack', x: 55.5, y: 50.7, height: 60, width: 58, glyph: '⚙', room: 'plaza' },
   { id: 'decorator', name: 'Decorator', description: 'Commission outpost decorations', x: 43, y: 52.3, height: 51, width: 32, glyph: '✺', room: 'plaza' },
   { id: 'vesper', name: 'Vesper', description: 'Talk to the night gardener', x: 78, y: 42, height: 75, width: 30, glyph: '♥', room: 'grove' },
   { id: 'garden', name: 'Garden', description: 'Plant and harvest reagents', x: 87, y: 39, height: 43, width: 57, glyph: '❧', room: 'grove' },

@@ -5,9 +5,10 @@ import {
   type Route, type Zone,
 } from './content.ts';
 import {
-  insert, legacyBackpackCapacity, move, quantity, spend, startingBackpackCapacity, trade, transferAll, validGrid,
-  type BackpackCapacity, type Container, type Grid, type Place, type Transfer,
+  insert, move, stackAt, startingBackpackCapacity, transferAll, validGrid,
+  type BackpackCapacity, type Grids, type Place, type Rotation, type Transfer,
 } from './inventory.ts';
+import { chooseFind, difficulties, findSpec, type Difficulty } from './finds.ts';
 
 export const saveKey = 'lanternwake-progress-v1';
 export const loadoutSize = 5;
@@ -26,17 +27,21 @@ type Parcel = { offer: string; ready: number };
 type Expedition = {
   route: Route;
   outcome: Outcome;
+  difficulty: Difficulty;
+  stop: number;
+  stops: string[][];
   eventKey: KeyId | null;
-  lost: KeyId[];
   dice: { id: string; face: string }[];
   keepsake: string | null;
   temporary: string;
 };
 export type Game = {
-  version: 1;
+  version: 2;
   seed: number;
   backpackCapacity: BackpackCapacity;
-  grids: Record<Container, Grid>;
+  grids: Grids;
+  resources: Record<string, number>;
+  clears: Difficulty[];
   trips: number;
   attempt: Record<Route, number>;
   hearts: Record<PersonId, number>;
@@ -51,7 +56,7 @@ export type Game = {
   pending: Expedition | null;
 };
 export type Action =
-  | { type: 'move'; from: Place; to: Place }
+  | { type: 'move'; from: Place; to: Place; rotation?: Rotation }
   | ({ type: 'transfer-all' } & Transfer)
   | { type: 'save-dice'; ids: readonly string[] }
   | { type: 'offer' | 'fish' | 'kudos' | 'equip-keepsake' | 'unlock-sigil' | 'toggle-sigil' | 'rank-sigil'; id: string }
@@ -59,20 +64,16 @@ export type Action =
   | { type: 'plant'; slot: number; seed: string }
   | { type: 'harvest'; slot: number }
   | { type: 'grasp' | 'collect-parcel' }
-  | { type: 'depart'; route: Route; outcome: Outcome }
-  | { type: 'return'; discard: boolean };
+  | { type: 'depart'; route: Route; outcome: Outcome; difficulty: Difficulty }
+  | { type: 'advance'; discard: boolean }
+  | { type: 'scrap'; at?: Place }
+  | { type: 'expand-pack' };
 export type Result = { state: Game; message: string; ok: boolean };
 
 export function newGame(seed = crypto.getRandomValues(new Uint32Array(1))[0]): Game {
-  const backpack: Grid = [
-    { id: 'bones', amount: 42, x: 0, y: 0 },
-    { id: 'ashes', amount: 5, x: 1, y: 0 },
-    { id: 'psyche', amount: 3, x: 2, y: 0 },
-    { id: 'nectar', amount: 1, x: 0, y: 1 },
-    { id: 'nightshade-seed', amount: 1, x: 1, y: 1 },
-  ];
   return {
-    version: 1, seed, backpackCapacity: startingBackpackCapacity, grids: { backpack, stash: [], loot: [] },
+    version: 2, seed, backpackCapacity: startingBackpackCapacity, grids: { backpack: [], loot: [] },
+    resources: { bones: 42, ashes: 5, psyche: 3, nectar: 1, 'nightshade-seed': 1 }, clears: [],
     trips: 0, attempt: { underworld: 0, surface: 0 },
     hearts: { vesper: 0, ivo: 0, mara: 0 }, equipped: dice.slice(0, loadoutSize).map(die => die.id),
     keepsake: null, flags: [], achievements: [], sigils: {}, grasp: 2,
@@ -89,17 +90,42 @@ function validLoadout(ids: readonly string[], achievements: readonly Goal[]): bo
     dice.some(die => die.id === id && (!('goal' in die) || achievements.includes(die.goal))));
 }
 
+type LegacyStack = { id: string; amount: number };
+type Legacy = Omit<Game, 'version' | 'backpackCapacity' | 'grids' | 'resources' | 'clears' | 'pending'> & {
+  version: 1;
+  grids: Record<'backpack' | 'stash' | 'loot', LegacyStack[]>;
+  pending: Omit<Expedition, 'difficulty' | 'stop' | 'stops'> | null;
+};
+function migrate(old: Legacy): Game | null {
+  const next: Game = {
+    ...old, version: 2, backpackCapacity: startingBackpackCapacity, grids: { backpack: [], loot: [] },
+    resources: {}, clears: old.achievements.includes('clear') ? ['early'] : [],
+    pending: old.pending ? { ...old.pending, difficulty: 'early', stop: 0, stops: [[]] } : null,
+  };
+  for (const stack of [...old.grids.backpack, ...old.grids.stash, ...old.grids.loot]) {
+    if (!Object.hasOwn(items, stack.id) || !isCount(stack.amount) || stack.amount === 0) return null;
+    if (items[stack.id].kind === 'key') {
+      if (stack.amount !== 1 || next.grids.backpack.some(item => item.id === stack.id) ||
+          !insert(next.grids.backpack, 'backpack', stack.id)) return null;
+    } else next.resources[stack.id] = (next.resources[stack.id] ?? 0) + stack.amount;
+  }
+  return next;
+}
+
 export function decode(raw: string | null): Game | null {
   if (!raw) return null;
   try {
-    const save = JSON.parse(raw) as Game;
-    if (!save || save.version !== 1) return null;
-    if (!Object.hasOwn(save, 'backpackCapacity')) save.backpackCapacity = legacyBackpackCapacity;
-    if ((save.backpackCapacity !== startingBackpackCapacity && save.backpackCapacity !== legacyBackpackCapacity) ||
+    const parsed = JSON.parse(raw) as Game | Legacy | null;
+    const save = parsed?.version === 1 ? migrate(parsed) : parsed;
+    if (!save || save.version !== 2) return null;
+    if (![24, 30, 36].includes(save.backpackCapacity) ||
         !isCount(save.seed) ||
         !isCount(save.trips) || !isCount(save.attempt?.underworld) || !isCount(save.attempt?.surface) ||
         !save.grids || !validGrid(save.grids.backpack, 'backpack', save.backpackCapacity) ||
-        !validGrid(save.grids.stash, 'stash') || !validGrid(save.grids.loot, 'loot') ||
+        !validGrid(save.grids.loot, 'loot', save.backpackCapacity) ||
+        !save.resources || Array.isArray(save.resources) || Object.entries(save.resources).some(([id, count]) =>
+          !Object.hasOwn(items, id) || items[id].kind === 'key' || !isCount(count)) ||
+        !Array.isArray(save.clears) || save.clears.some(id => !Object.hasOwn(difficulties, id)) ||
         !people.every(person => isCount(save.hearts?.[person.id]) && save.hearts[person.id] <= 3) ||
         !Array.isArray(save.equipped) ||
         (save.keepsake !== null && !people.some(person => person.keepsake === save.keepsake)) ||
@@ -117,7 +143,9 @@ export function decode(raw: string | null): Game | null {
       const run = save.pending;
       if (!run || !Object.hasOwn(routes, run.route) || !Object.hasOwn(depth, run.outcome) ||
           (run.eventKey !== null && !keys.some(key => key.id === run.eventKey)) ||
-          !Array.isArray(run.lost) || !run.lost.every(id => keys.some(key => key.id === id)) ||
+          !Object.hasOwn(difficulties, run.difficulty) || !isCount(run.stop) ||
+          !Array.isArray(run.stops) || run.stops.length > 11 || run.stop >= run.stops.length ||
+          !run.stops.every(stop => Array.isArray(stop) && stop.length <= 3 && stop.every(id => typeof id === 'string' && findSpec(id))) ||
           !Array.isArray(run.dice) || !validLoadout(run.dice.map(roll => roll.id), save.achievements) ||
           !run.dice.every(roll => dice.some(die =>
             die.id === roll.id && die.faces.some(face => face === roll.face))) ||
@@ -197,59 +225,95 @@ export function usedGrasp(state: Game): number {
   return sigils.reduce((sum, sigil) => sum + (state.sigils[sigil.id]?.active ? sigil.load : 0), 0);
 }
 
-function depart(state: Game, route: Route, outcome: Outcome): string | null {
+export function unlocked(state: Game, difficulty: Difficulty): boolean {
+  return difficulty === 'early' || state.clears.includes(difficulty === 'mid' ? 'early' : 'mid');
+}
+
+const expansions: readonly { from: BackpackCapacity; to: BackpackCapacity; clear: Difficulty; cost: Cost }[] = [
+  { from: 24, to: 30, clear: 'early', cost: { bones: 24, silver: 9, cinder: 1 } },
+  { from: 30, to: 36, clear: 'mid', cost: { bones: 42, bronze: 12, nightmare: 4 } },
+];
+export function packUpgrade(state: Game) {
+  return expansions.find(upgrade => upgrade.from === state.backpackCapacity);
+}
+
+function loadStop(state: Game, run: Expedition) {
+  state.grids.loot = [];
+  if (run.stop === 1 && run.eventKey) {
+    state.grids.backpack = state.grids.backpack.filter(stack => stack.id !== run.eventKey);
+    earn(state, 'key');
+  }
+  const offers = run.stops[run.stop].map(id => findSpec(id)!);
+  offers.sort((a, b) => b.cells.length - a.cells.length);
+  return offers.every(find => insert(state.grids.loot, 'loot', find.id));
+}
+
+function depart(state: Game, route: Route, outcome: Outcome, difficulty: Difficulty): string | null {
+  if (!unlocked(state, difficulty)) return 'Clear the previous difficulty first.';
   const index = state.attempt[route]++;
   const randomize = random(state.seed + (state.trips + 1) * 9973 + (route === 'surface' ? 1259 : 0));
   const drops = regionDrops(route, outcome, index, state.flags);
-  const packed = keys.filter(key => quantity(state.grids.backpack, key.id));
+  const packed = keys.filter(key => state.grids.backpack.some(stack => stack.id === key.id));
   const event = packed.length && randomize() < 0.5 ? packed[Math.floor(randomize() * packed.length)] : null;
   const zone = routes[route].zones[depth[outcome] - 1];
   const herb = zones[routes[route].zones[0]].materials[1];
+
+  const materials = drops.slice(3).map(drop => ({ id: drop.id, order: randomize() }));
+  materials.sort((a, b) => a.order - b.order);
+  const resourceIds = ['bones', 'ashes', 'psyche', ...materials.map(entry => entry.id)];
+  const preferred = [
+    state.flags.includes('pick') ? zones[zone].materials[0] : null,
+    state.flags.includes('spade') ? zones[zone].materials[2] : null,
+    state.flags.includes('rod') ? fishId(zone, index % 3) : null,
+    state.flags.includes('hare') || state.keepsake === 'pressed-leaf' ? herb : null,
+    rank(state, 'bounty') ? zones[zone].materials[0] : null,
+  ].filter(id => id !== null);
+  resourceIds.splice(3, 0, ...preferred);
+  const ember = rank(state, 'ember');
+  const echo = rank(state, 'echo');
+  const bounty = rank(state, 'bounty');
+  const boosts: Record<string, number> = {
+    bones: Math.max(ember ? 3 + ember : 2,
+      state.flags.includes('hare-trained') || state.keepsake === 'copper-coin' ? 4 : 2),
+    psyche: Math.max(echo ? 3 + echo : 2,
+      state.flags.includes('tablet') || state.keepsake === 'star-chart' ? 4 : 2),
+  };
+  if (bounty) boosts[zones[zone].materials[0]] = 2 + bounty;
+  const choose = (id: string) => chooseFind(id, difficulty, randomize, boosts[id]);
+  const stops = Array.from({ length: difficulties[difficulty].steps[outcome] }, (_, i) => {
+    const resourceAt = (offset: number) => resourceIds[(i * 2 + offset) % resourceIds.length];
+    return [choose(resourceAt(0)), choose(resourceAt(1))];
+  });
   if (event) {
-    spend(state.grids.backpack, { [event.id]: 1 });
-    if (event.id === 'pass') drop(drops, 'bones', 14);
-    if (event.id === 'token') drop(drops, fishId(zone, 1));
-    if (event.id === 'seal') drop(drops, 'fabric', 2);
-    earn(state, 'key');
+    const bonus = event.id === 'pass' ? 'bones' : event.id === 'token' ? fishId(zone, 1) : 'fabric';
+    stops[1].push(chooseFind(bonus, difficulty, randomize, 4));
   }
-  const lost = outcome === 'success' ? [] : packed.filter(key => key.id !== event?.id).map(key => key.id);
-  spend(state.grids.backpack, Object.fromEntries(lost.map(id => [id, 1])));
 
-  if (state.flags.includes('hare')) drop(drops, herb);
-  if (state.flags.includes('hare-trained')) drop(drops, 'bones', 5);
-  if (state.keepsake === 'pressed-leaf') drop(drops, herb);
-  if (state.keepsake === 'star-chart') drop(drops, 'psyche', 3);
-  if (state.keepsake === 'copper-coin') drop(drops, 'bones', 6);
-  if (rank(state, 'ember')) drop(drops, 'bones', 4 * rank(state, 'ember'));
-  if (rank(state, 'echo')) drop(drops, 'psyche', 2 * rank(state, 'echo'));
-  if (rank(state, 'bounty')) drop(drops, zones[zone].materials[0], rank(state, 'bounty'));
-
-  const bag: Grid = [];
-  // Largest footprints first prevents fragmentation in the reward grid.
-  drops.sort((a, b) => items[b.id].w * items[b.id].h - items[a.id].w * items[a.id].h);
-  for (const { id, amount } of drops) {
-    if (!insert(bag, 'loot', id, amount)) return 'The reward bag is too small for this result.';
-  }
-  state.grids.loot = bag;
-  state.pending = {
-    route, outcome, eventKey: event?.id ?? null, lost, keepsake: state.keepsake,
+  const run: Expedition = {
+    route, outcome, difficulty, stop: 0, stops, eventKey: event?.id ?? null, keepsake: state.keepsake,
     dice: state.equipped.map(id => ({
       id, face: dice.find(die => die.id === id)!.faces[Math.floor(randomize() * 6)],
     })),
     temporary: statelessRewards[(index + depth[outcome] - 1) % statelessRewards.length],
   };
-  return null;
+  state.pending = run;
+  return loadStop(state, run) ? null : 'These finds did not fit in the room tray.';
 }
-
 export function apply(previous: Game, action: Action): Result {
   const fail = (message: string): Result => ({ state: previous, message, ok: false });
-  if (previous.pending && action.type !== 'move' && action.type !== 'transfer-all' && action.type !== 'return') return fail('Finish gathering your loot first.');
+  if (previous.pending && action.type !== 'move' && action.type !== 'transfer-all' && action.type !== 'advance') return fail('Finish the run first.');
   const state = structuredClone(previous);
   const done = (message: string): Result => ({ state, message, ok: true });
-  const transact = (cost: Cost, reward?: Cost): string | null => {
-    const result = trade(state.grids.backpack, cost, reward, state.backpackCapacity);
-    if (typeof result === 'string') return result;
-    state.grids.backpack = result;
+  const transact = (cost: Cost, reward: Cost = {}): string | null => {
+    if (Object.entries(cost).some(([id, amount]) => (state.resources[id] ?? 0) < amount)) return 'You need more resources.';
+    for (const [id, amount] of Object.entries(cost)) state.resources[id] -= amount;
+    for (const [id, amount] of Object.entries(reward)) {
+      if (items[id].kind !== 'key') state.resources[id] = (state.resources[id] ?? 0) + amount;
+      else {
+        if (state.grids.backpack.some(stack => stack.id === id)) return 'You already packed this key.';
+        if (!insert(state.grids.backpack, 'backpack', id, state.backpackCapacity)) return 'There is no room for that key in your backpack.';
+      }
+    }
     return null;
   };
   const offerStatus = (offer: Offer): string | null => {
@@ -257,26 +321,40 @@ export function apply(previous: Game, action: Action): Result {
     if (offer.requires && !state.flags.includes(offer.requires)) return 'Complete the prerequisite first.';
     return null;
   };
-  const unavailable = (from: Container, to: Container) => {
-    const closed = state.pending ? 'stash' : 'loot';
-    if (from !== closed && to !== closed) return null;
-    return state.pending ? 'The stash is back at camp.' : 'There is no loot bag open.';
-  };
-
   switch (action.type) {
     case 'move': {
-      const error = unavailable(action.from.container, action.to.container) ??
-        move(state.grids, action.from, action.to, state.backpackCapacity);
+      if (!state.pending && (action.from.container === 'loot' || action.to.container === 'loot')) return fail('There is no loot tray open.');
+      const error = move(state.grids, action.from, action.to, state.backpackCapacity, action.rotation);
       return error ? fail(error) : done('Item moved.');
     }
     case 'transfer-all': {
-      const error = unavailable(action.from, action.to);
-      if (error) return fail(error);
+      if (!state.pending) return fail('There is no loot tray open.');
       const { moved, keysStayed, ranOutOfSpace } = transferAll(state.grids, action, state.backpackCapacity);
       const notes = [ranOutOfSpace ? 'Remaining items need more space.' : '', keysStayed ? 'Event keys stayed in your backpack.' : '']
         .filter(Boolean).join(' ');
       if (!moved) return fail(notes || 'This container is empty.');
       return done(moved + (moved === 1 ? ' item moved.' : ' items moved.') + (notes ? ' ' + notes : ''));
+    }
+    case 'scrap': {
+      if (action.at && action.at.container !== 'backpack') return fail('Select a find in your backpack.');
+      const at = action.at && stackAt(state.grids.backpack, action.at.x, action.at.y);
+      const picked = (at ? [at] : action.at ? [] : state.grids.backpack).filter(stack => findSpec(stack.id));
+      if (!picked.length) return fail('There are no finds to scrap.');
+      for (const stack of picked) {
+        const find = findSpec(stack.id)!;
+        state.resources[find.resource] = (state.resources[find.resource] ?? 0) + find.amount;
+      }
+      state.grids.backpack = state.grids.backpack.filter(stack => !picked.includes(stack));
+      return done(picked.length === 1 ? 'Scrapped one find.' : 'Scrapped ' + picked.length + ' finds.');
+    }
+    case 'expand-pack': {
+      const upgrade = packUpgrade(state);
+      if (!upgrade) return fail('Your backpack is fully expanded.');
+      if (!state.clears.includes(upgrade.clear)) return fail('Clear ' + difficulties[upgrade.clear].name + ' difficulty first.');
+      const error = transact(upgrade.cost);
+      if (error) return fail(error);
+      state.backpackCapacity = upgrade.to;
+      return done('Backpack expanded to ' + upgrade.to + ' cells.');
     }
     case 'offer': {
       const offer = offerById[action.id];
@@ -376,19 +454,29 @@ export function apply(previous: Game, action: Action): Result {
       return done('Parcel collected.');
     }
     case 'depart': {
-      const error = depart(state, action.route, action.outcome);
-      return error ? fail(error) : done('Your loot bag is ready.');
+      const error = depart(state, action.route, action.outcome, action.difficulty);
+      return error ? fail(error) : done('');
     }
-    case 'return': {
+    case 'advance': {
       const run = state.pending;
       if (!run) return fail('There is no run to finish.');
-      if (state.grids.loot.length && !action.discard) return fail('Some loot is still in the bag.');
+      if (state.grids.loot.length && !action.discard) return fail('Some loot is still in the room.');
+      if (run.stop + 1 < run.stops.length) {
+        run.stop++;
+        return loadStop(state, run) ? done('') : fail('These finds did not fit in the room tray.');
+      }
       state.trips++;
       earn(state, 'return');
-      if (run.outcome === 'success') earn(state, 'clear');
+      if (run.outcome === 'success') {
+        earn(state, 'clear');
+        if (!state.clears.includes(run.difficulty)) state.clears.push(run.difficulty);
+      }
+      const lost = run.outcome === 'success' ? [] : state.grids.backpack.filter(stack => items[stack.id]?.kind === 'key');
+      state.grids.backpack = state.grids.backpack.filter(stack => !lost.includes(stack));
       state.grids.loot = [];
       state.pending = null;
-      return done('Returned to the outpost.');
+      return done(lost.length ? 'Returned with your finds. Keys lost on death · ' + lost.map(stack => items[stack.id].name).join(', ') :
+        'Returned to the outpost. Visit the Scrapper to process your finds.');
     }
   }
 }

@@ -1,10 +1,11 @@
 
 import './style.css';
-import { Bags, occupied } from './bag-view.ts';
-import { items, type Route } from './content.ts';
+import { Bags } from './bag-view.ts';
+import { items, type Outcome, type Route } from './content.ts';
 import { button, el, picture } from './elements.ts';
+import type { Difficulty } from './finds.ts';
 import { apply, decode, newGame, saveKey, type Action, type Game } from './game.ts';
-import { quantity, startingBackpackCapacity } from './inventory.ts';
+import { occupied } from './inventory.ts';
 import { buildPanel, panels, type Page } from './panels.ts';
 import { HubScene } from './scene.ts';
 
@@ -16,6 +17,8 @@ function load() {
 let state = load() ?? newGame();
 let page: Page | null = null;
 let route: Route = 'underworld';
+let difficulty: Difficulty = 'early';
+let outcome: Outcome = 'success';
 let tab = '';
 let plot = 0;
 let discard = false;
@@ -48,7 +51,7 @@ toast.hidden = true;
 
 const scene = new HubScene(field, id => open(id));
 const bags = new Bags(dialog, () => state.grids, () => state.backpackCapacity,
-  (from, to) => action({ type: 'move', from, to }), repaint);
+  (from, to, rotation) => action({ type: 'move', from, to, rotation }), repaint);
 
 const settings = button('', () => open('settings'), 'crest settings-toggle');
 settings.setAttribute('aria-label', 'Settings');
@@ -64,7 +67,7 @@ for (const [id, icon] of [['bones', '✦'], ['ashes', '♨'], ['psyche', '◈'],
   const chain = el('div', 'wallet-item wallet-' + id, el('span', 'wallet-glyph', icon),
     el('div', 'wallet-copy', el('span', 'wallet-label', items[id].name), count));
   chain.setAttribute('role', 'group');
-  chain.title = items[id].name + ' in backpack';
+  chain.title = items[id].name + ' in your balance';
   wallet.append(chain);
   coins.set(id, count);
 }
@@ -104,12 +107,12 @@ function updateHud() {
   const trips = state.trips;
   trip.textContent = trips === 0 ? 'First departure' : trips + (trips === 1 ? ' run completed' : ' runs completed');
   for (const [id, count] of coins) {
-    const carried = quantity(state.grids.backpack, id);
-    count.textContent = String(carried);
-    count.closest('.wallet-item')?.setAttribute('aria-label', items[id].name + ', ' + carried + ' in backpack');
+    const balance = state.resources[id] ?? 0;
+    count.textContent = String(balance);
+    count.closest('.wallet-item')?.setAttribute('aria-label', items[id].name + ', ' + balance + ' in your balance');
   }
   packCount.textContent = occupied(state.grids.backpack) + ' / ' + state.backpackCapacity + ' cells';
-  dialog.classList.toggle('compact-pack', page === 'backpack' && state.backpackCapacity === startingBackpackCapacity);
+  dialog.classList.toggle('compact-pack', page === 'backpack');
   scene.update(state.flags);
 }
 
@@ -119,7 +122,7 @@ function repaint() {
   const focusKey = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.focusKey : undefined;
   const scroll = panelBody.scrollTop;
   panelBody.replaceChildren(buildPanel({
-    state, page, tab, route, plot, discard, bags, action,
+    state, page, tab, route, difficulty, outcome, plot, discard, bags, action,
     draftDice,
     toggleDie: id => {
       if (draftDice.includes(id)) draftDice = draftDice.filter(die => die !== id);
@@ -129,6 +132,8 @@ function repaint() {
     cancelLoadout: () => open(null),
     setTab: value => { tab = value; repaint(); },
     setRoute: value => { route = value; repaint(); },
+    setDifficulty: value => { difficulty = value; repaint(); },
+    setOutcome: value => { outcome = value; repaint(); },
     setPlot: value => { plot = value; repaint(); },
     setDiscard: value => {
       discard = value;
@@ -170,7 +175,7 @@ function open(next: Page | null, restore = true) {
     return;
   }
   dialog.dataset.panel = next;
-  dialog.classList.toggle('wide', ['loot', 'stash', 'dice', 'guide'].includes(next));
+  dialog.classList.toggle('wide', ['loot', 'scrapper', 'dice', 'guide'].includes(next));
   dialogTitle.textContent = panels[next];
   close.hidden = next === 'loot' || next === 'dice';
   repaint();
@@ -188,6 +193,8 @@ function open(next: Page | null, restore = true) {
 function switchProfile(next: Game) {
   state = next;
   route = 'underworld';
+  difficulty = 'early';
+  outcome = 'success';
   scene.returnToCamp();
   open(null);
   repaint();
@@ -212,7 +219,7 @@ function action(request: Action): boolean {
     return false;
   }
   state = result.state;
-  if (request.type === 'transfer-all') {
+  if (request.type === 'transfer-all' || request.type === 'scrap' || request.type === 'advance') {
     bags.clear();
     discard = false;
   }
@@ -221,12 +228,17 @@ function action(request: Action): boolean {
   catch { saved = false; }
   if (request.type === 'depart') open('loot');
   else if (request.type === 'save-dice') open(null);
-  else if (request.type === 'return') {
+  else if (request.type === 'advance' && !state.pending) {
     scene.returnToCamp();
     open(null);
   }
   repaint();
-  notify(saved ? result.message : 'Browser storage is unavailable. Progress is saved for this session only.', !saved);
+  if (request.type === 'advance' && state.pending) {
+    panelBody.scrollTop = 0;
+    dialogTitle.focus({ preventScroll: true });
+  }
+  if (result.message || !saved) notify(saved ? result.message : 'Browser storage is unavailable. Progress is saved for this session only.', !saved);
+  else panelMessage.hidden = true;
   return true;
 }
 

@@ -1,9 +1,9 @@
-
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { broker, crops, decorations, deliveries, familiar, fishValues, items, keys, kudosTrade, people, rituals, routes, sigils } from '../src/content.ts';
+import { broker, crops, decorations, deliveries, dice, familiar, fishValues, items, keys, kudosTrade, people, rituals, sigils } from '../src/content.ts';
 import { apply, decode, newGame, regionDrops, type Action, type Game } from '../src/game.ts';
-import { gridSize, insert, quantity, stackAt, type Stack } from '../src/inventory.ts';
+import { findId, findSpec, scrapYield, shapes } from '../src/finds.ts';
+import { footprint, gridSize, insert, occupied, stackAt, validGrid } from '../src/inventory.ts';
 import { approach, distance, landmarks, pathBetween, roomAt, rooms, spawn, walkable } from '../src/world.ts';
 
 function doAction(state: Game, action: Action): Game {
@@ -11,16 +11,7 @@ function doAction(state: Game, action: Action): Game {
   assert.equal(result.ok, true, result.message);
   return result.state;
 }
-function give(state: Game, id: string, amount = 1) {
-  assert.ok(insert(state.grids.backpack, 'backpack', id, amount, state.backpackCapacity), id);
-}
-function legacyGame(seed: number) {
-  return decode(JSON.stringify({ ...newGame(seed), backpackCapacity: undefined }))!;
-}
-function packKeys(state: Game) {
-  for (const key of keys) give(state, key.id);
-}
-const stock = (state: Game, id: string) => quantity(state.grids.backpack, id);
+
 const flags = ['pick', 'spade', 'rod', 'tablet', 'rift', 'wardens'];
 
 test('regional pools and station economies cover the permanent catalogue', () => {
@@ -57,140 +48,6 @@ test('regional pools and station economies cover the permanent catalogue', () =>
   assert(!regionDrops('surface', 'okay', 1, flags).some(drop => drop.id === 'lens'));
 });
 
-test('overlapping, overflowing, and partial stack placements preserve amounts', () => {
-  let game = legacyGame(1);
-  give(game, 'seal');
-  const seal = game.grids.backpack.find(entry => entry.id === 'seal')!;
-  const from = { container: 'backpack', ...seal } as const;
-  const overflow = apply(game, { type: 'move', from, to: { container: 'backpack', x: 9, y: 2 } });
-  assert.equal(overflow.ok, false);
-  assert.equal(overflow.state, game);
-  assert.equal(apply(game, { type: 'move', from, to: { container: 'stash', x: 0, y: 0 } }).ok, false);
-  assert.equal(apply(game, { type: 'move', from, to: { container: 'backpack', x: 0, y: 0 } }).ok, false);
-  game = doAction(game, { type: 'move', from, to: { container: 'backpack', x: 8, y: 2 } });
-  assert.equal(stackAt(game.grids.backpack, 9, 3)?.id, 'seal');
-  give(game, 'bones', 60);
-  game = doAction(game, { type: 'move', from: { container: 'backpack', x: 0, y: 0 }, to: { container: 'stash', x: 0, y: 0 } });
-  give(game, 'bones', 70);
-  const wallet = game.grids.backpack.find(stack => stack.id === 'bones')!;
-  game = doAction(game, { type: 'move', from: { container: 'stash', x: 0, y: 0 }, to: { container: 'backpack', ...wallet } });
-  assert.equal(stock(game, 'bones'), 99);
-  assert.equal(quantity(game.grids.stash, 'bones'), 73);
-});
-
-test('failed purchases do not spend Bones and stashed Bones cannot pay', () => {
-  let game = newGame(1);
-  game = doAction(game, { type: 'move', from: { container: 'backpack', x: 0, y: 0 }, to: { container: 'stash', x: 0, y: 0 } });
-  assert.equal(apply(game, { type: 'offer', id: 'buy-pass' }).ok, false);
-  game = doAction(game, { type: 'move', from: { container: 'stash', x: 0, y: 0 }, to: { container: 'backpack', x: 0, y: 0 } });
-  const [cols, rows] = gridSize('backpack', game.backpackCapacity);
-  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
-    if (!stackAt(game.grids.backpack, x, y)) game.grids.backpack.push({ id: 'moly', amount: 1, x, y });
-  }
-  const result = apply(game, { type: 'offer', id: 'buy-seal' });
-  assert.equal(result.ok, false);
-  assert.match(result.message, /no room/);
-  assert.equal(stock(result.state, 'bones'), 42);
-});
-
-test('all outcomes, with and without a matching event, resolve key loss once', () => {
-  for (const outcome of ['bad', 'okay', 'success'] as const) {
-    const observed = new Set<string | null>();
-    for (let seed = 1; seed < 80; seed++) {
-      const initial = legacyGame(seed);
-      packKeys(initial);
-      const game = doAction(initial, { type: 'depart', route: 'underworld', outcome });
-      const run = game.pending!;
-      observed.add(run.eventKey);
-      assert.equal(run.dice.length, 5);
-      assert.equal(stock(game, 'bones'), 42);
-      assert.equal(stock(game, 'nectar'), 1);
-      for (const key of keys) {
-        assert.equal(stock(game, key.id), outcome === 'success' && key.id !== run.eventKey ? 1 : 0);
-        assert.equal(run.lost.includes(key.id), outcome !== 'success' && key.id !== run.eventKey);
-      }
-      assert.equal(game.achievements.includes('key'), !!run.eventKey);
-      assert.equal(apply(game, { type: 'depart', route: 'underworld', outcome }).ok, false);
-      const bonus = run.eventKey === 'pass' ? 'bones' : run.eventKey === 'seal' ? 'fabric'
-        : run.eventKey === 'token' ? 'fish-' + routes.underworld.zones[{ bad: 0, okay: 1, success: 3 }[outcome]] + '-1' : null;
-      if (bonus) assert(quantity(game.grids.loot, bonus) >= 1);
-    }
-    assert.deepEqual(observed, new Set([...keys.map(key => key.id), null]));
-  }
-});
-
-test('looting survives serialization and confirms any discarded rewards', () => {
-  let game = doAction(newGame(8), { type: 'depart', route: 'surface', outcome: 'success' });
-  const ashes = game.grids.loot.find(stack => stack.id === 'ashes')!;
-  game = doAction(game, { type: 'move', from: { container: 'loot', ...ashes }, to: { container: 'backpack', x: 1, y: 0 } });
-  assert.equal(stock(game, 'ashes'), 11);
-  game = decode(JSON.stringify(game))!;
-  assert.equal(stock(game, 'ashes'), 11);
-  assert.equal(quantity(game.grids.loot, 'ashes'), 0);
-  assert.equal(apply(game, { type: 'return', discard: false }).ok, false);
-  game = doAction(game, { type: 'return', discard: true });
-  assert.equal(game.pending, null);
-  assert.deepEqual(game.achievements, ['return', 'clear']);
-  assert.equal(game.trips, 1);
-  assert.equal(stock(game, 'ashes'), 11);
-  assert.equal(apply(game, { type: 'return', discard: true }).ok, false);
-});
-
-test('gifts, altar upgrades, gardening, deliveries and dice loadout persist', () => {
-  let game = newGame(11);
-  const setup = ['sundial', ...game.equipped.slice(1)];
-  assert.equal(apply(game, { type: 'save-dice', ids: setup }).ok, false);
-  game = doAction(game, { type: 'unlock-sigil', id: 'ember' });
-  game = doAction(game, { type: 'save-dice', ids: setup });
-  game = doAction(game, { type: 'gift', person: 'vesper' });
-  game = doAction(game, { type: 'equip-keepsake', id: 'pressed-leaf' });
-  give(game, 'nectar');
-  give(game, 'baths');
-  game = doAction(game, { type: 'gift', person: 'vesper' });
-  game = doAction(game, { type: 'gift', person: 'vesper' });
-  assert.equal(game.hearts.vesper, 3);
-  assert(game.achievements.includes('bond'));
-  assert.equal(stock(game, 'baths'), 0);
-  game = doAction(game, { type: 'plant', slot: 0, seed: 'nightshade-seed' });
-  assert.equal(apply(game, { type: 'harvest', slot: 0 }).ok, false);
-  give(game, 'obol');
-  game = doAction(game, { type: 'offer', id: 'delivery-ashes' });
-  assert.equal(apply(game, { type: 'collect-parcel' }).ok, false);
-  game = doAction(game, { type: 'depart', route: 'underworld', outcome: 'bad' });
-  assert.equal(game.pending?.keepsake, 'pressed-leaf');
-  assert(game.pending?.dice.some(die => die.id === 'sundial'));
-  assert(game.pending?.dice.some(die => die.id === 'wick'));
-  assert.deepEqual(decode(JSON.stringify(game)), game);
-  assert.equal(quantity(game.grids.loot, 'bones'), 16);
-  assert.equal(quantity(game.grids.loot, 'moly'), 2);
-  game = doAction(game, { type: 'return', discard: true });
-  game = doAction(game, { type: 'harvest', slot: 0 });
-  game = doAction(game, { type: 'collect-parcel' });
-  assert.equal(stock(game, 'nightshade'), 1);
-  assert.equal(stock(game, 'ashes'), 13);
-  assert.deepEqual(decode(JSON.stringify(game)), game);
-});
-
-test('the most crowded run tables fit and invalid saves are rejected', () => {
-  const base = legacyGame(16);
-  base.flags = [...flags, 'hare', 'hare-trained'];
-  base.keepsake = 'pressed-leaf';
-  base.sigils = { ember: { rank: 3, active: true }, bounty: { rank: 3, active: true }, echo: { rank: 3, active: true } };
-  base.grasp = 6;
-  packKeys(base);
-  for (const route of ['underworld', 'surface'] as const) {
-    for (let i = 0; i < 6; i++) {
-      base.attempt[route] = i;
-      const game = doAction(base, { type: 'depart', route, outcome: 'success' });
-      assert(decode(JSON.stringify(game)));
-    }
-  }
-  const broken = newGame(1);
-  broken.grids.backpack.push({ id: 'seal', amount: 1, x: 9, y: 3 } satisfies Stack);
-  assert.equal(decode(JSON.stringify(broken)), null);
-  assert.equal(decode('invalid'), null);
-});
-
 test('every station can be approached and the path routes around blocked footprints', () => {
   for (const room of rooms) {
     assert(pathBetween(spawn, room));
@@ -215,55 +72,159 @@ test('every station can be approached and the path routes around blocked footpri
   assert.equal(pathBetween(spawn, { x: 1, y: 1 }), null);
 });
 
-test('loadout saves require five distinct unlocked dice and accept legacy lineups', () => {
-  const game = newGame(11);
-  assert.deepEqual(decode(JSON.stringify(game)), game);
-  for (const ids of [game.equipped.slice(1), [...game.equipped, 'sundial'], Array(5).fill('flint'), ['bogus', ...game.equipped.slice(1)]]) {
-    const result = apply(game, { type: 'save-dice', ids });
-    assert.equal(result.ok, false);
-    assert.equal(result.state, game);
+
+test('find sizes range from two to six cells and bigger pieces yield more per cell', () => {
+  assert.deepEqual([...new Set(shapes.map(shape => shape.cells.length))], [2, 3, 4, 5, 6]);
+  assert.deepEqual([2, 3, 4, 5, 6].map(size => scrapYield(size, 'early')), [3, 6, 10, 15, 21]);
+  for (const tier of ['early', 'mid', 'hard'] as const) {
+    for (let size = 3; size <= 6; size++) assert(scrapYield(size, tier) / size > scrapYield(size - 1, tier) / (size - 1));
   }
 });
 
-test('bulk transfers merge what fits and retain overflow and event keys', () => {
-  let game = newGame(1);
-  give(game, 'pass');
-  assert.equal(apply(game, { type: 'transfer-all', from: 'loot', to: 'backpack' }).ok, false);
-  game = doAction(game, { type: 'transfer-all', from: 'backpack', to: 'stash' });
-  assert.equal(stock(game, 'pass'), 1);
-  assert.equal(game.grids.backpack.length, 1);
-  assert.equal(quantity(game.grids.stash, 'bones'), 42);
-  assert.equal(apply(game, { type: 'transfer-all', from: 'backpack', to: 'stash' }).ok, false);
-  game = doAction(game, { type: 'transfer-all', from: 'stash', to: 'backpack' });
-  assert.equal(stock(game, 'bones'), 42);
-  assert.equal(game.grids.stash.length, 0);
-  game = doAction(game, { type: 'depart', route: 'surface', outcome: 'success' });
-  assert.equal(apply(game, { type: 'transfer-all', from: 'backpack', to: 'stash' }).ok, false);
-
-  const packedKey = stock(game, 'pass');
-  game = doAction(game, { type: 'transfer-all', from: 'backpack', to: 'loot' });
-  assert.equal(stock(game, 'pass'), packedKey);
-  const incoming = quantity(game.grids.loot, 'bones');
-  give(game, 'bones', 95);
-  const [cols, rows] = gridSize('backpack', game.backpackCapacity);
-  for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
-    if (!stackAt(game.grids.backpack, x, y)) game.grids.backpack.push({ id: 'lotus', amount: items.lotus.cap, x, y });
-  }
-  game = doAction(game, { type: 'transfer-all', from: 'loot', to: 'backpack' });
-  assert.equal(stock(game, 'bones'), 99);
-  assert.equal(quantity(game.grids.loot, 'bones'), incoming - 4);
-  assert.deepEqual(decode(JSON.stringify(game)), game);
+test('irregular footprints leave their gaps usable and rotate without losing cells', () => {
+  const game = newGame(2);
+  const zigzag = findId('silver', 'early', 3);
+  game.grids.backpack.push({ id: zigzag, x: 1, y: 1, rotation: 0 }, { id: 'pass', x: 1, y: 0, rotation: 0 });
+  assert.equal(occupied(game.grids.backpack), 6);
+  assert.equal(stackAt(game.grids.backpack, 1, 1)?.id, 'pass');
+  assert.equal(stackAt(game.grids.backpack, 3, 2), undefined);
+  assert(validGrid(game.grids.backpack, 'backpack', 24));
+  const from = { container: 'backpack', x: 2, y: 1 } as const;
+  const bad = apply(game, { type: 'move', from, to: { container: 'backpack', x: 3, y: 5 }, rotation: 1 });
+  assert.equal(bad.ok, false);
+  assert.equal(bad.state, game);
+  const moved = doAction(game, { type: 'move', from, to: { container: 'backpack', x: 2, y: 3 }, rotation: 1 });
+  assert.equal(occupied(moved.grids.backpack), 6);
+  assert.equal(moved.grids.backpack[1].rotation, 1);
+  assert.equal(footprint(zigzag, 1).length, 4);
+  assert.deepEqual(decode(JSON.stringify(moved)), moved);
 });
 
-test('new packs start with ten cells and previous saves keep their grid and items', () => {
-  const starter = newGame(1);
-  assert.equal(starter.backpackCapacity, 10);
-  assert.deepEqual(gridSize('backpack', starter.backpackCapacity), [5, 2]);
-  assert.equal(apply(starter, { type: 'offer', id: 'buy-seal' }).ok, true);
-  const old = legacyGame(1);
-  old.grids.backpack.push({ id: 'seal', amount: 1, x: 8, y: 2 });
-  const loaded = decode(JSON.stringify({ ...old, backpackCapacity: undefined }))!;
-  assert.equal(loaded.backpackCapacity, 40);
-  assert.deepEqual(loaded.grids, old.grids);
+test('loot advances one stop at a time and persists the pack and left-behind finds', () => {
+  let game = doAction(newGame(6), { type: 'depart', route: 'underworld', outcome: 'success', difficulty: 'early' });
+  const planned = game.pending!.stops;
+  assert.equal(planned.length, 7);
+  assert.equal(planned.flat().length, 14);
+  assert.equal(game.grids.loot.length, 2);
+  assert.equal(apply(game, { type: 'advance', discard: false }).ok, false);
+  const take = game.grids.loot[0];
+  const [dx, dy] = footprint(take.id, take.rotation)[0];
+  game = doAction(game, { type: 'move', from: { container: 'loot', x: take.x + dx, y: take.y + dy }, to: { container: 'backpack', x: 0, y: 0 } });
+  game = doAction(game, { type: 'advance', discard: true });
+  assert.equal(game.pending?.stop, 1);
+  assert.deepEqual(game.grids.loot.map(find => find.id).sort(), [...planned[1]].sort());
+  assert.deepEqual(decode(JSON.stringify(game)), game);
+  assert.equal(game.grids.backpack[0].id, take.id);
+  while (game.pending) game = doAction(game, { type: 'advance', discard: true });
+  assert.equal(game.trips, 1);
+  assert.deepEqual(game.clears, ['early']);
+  assert.equal(game.grids.backpack[0].id, take.id);
+  assert.deepEqual(game.grids.loot, []);
+});
+
+test('bulk packing fits only available cells and preserves remaining finds and keys', () => {
+  let game = newGame(8);
+  game = doAction(game, { type: 'offer', id: 'buy-seal' });
+  game = doAction(game, { type: 'depart', route: 'surface', outcome: 'success', difficulty: 'early' });
+  const small = findId('bones', 'early', 0);
+  game.grids.backpack = [];
+  while (insert(game.grids.backpack, 'backpack', small)) {}
+  assert.equal(occupied(game.grids.backpack), 24);
+  const failed = apply(game, { type: 'transfer-all', from: 'loot', to: 'backpack' });
+  assert.equal(failed.ok, false);
+  assert.equal(failed.state, game);
+  game.grids.backpack.pop();
+  const left = game.grids.loot.length;
+  const possible = apply(game, { type: 'transfer-all', from: 'loot', to: 'backpack' });
+  assert(occupied(possible.state.grids.backpack) <= 24);
+  assert(possible.state.grids.loot.length >= left - 1);
+  game.grids.backpack = [{ id: 'seal', x: 0, y: 0, rotation: 0 }];
+  assert.equal(apply(game, { type: 'transfer-all', from: 'backpack', to: 'loot' }).ok, false);
+});
+
+test('scrapping credits the shown yield and improvements expand after successful runs', () => {
+  let game = newGame(8);
+  assert.deepEqual(gridSize('backpack', game.backpackCapacity), [4, 6]);
+  assert.equal(apply(game, { type: 'depart', route: 'underworld', outcome: 'success', difficulty: 'mid' }).ok, false);
+  assert.equal(apply(game, { type: 'expand-pack' }).ok, false);
+  assert(insert(game.grids.backpack, 'backpack', findId('silver', 'early', 3)));
+  assert(insert(game.grids.backpack, 'backpack', findId('cinder', 'early', 0)));
+  game = doAction(game, { type: 'offer', id: 'buy-pass' });
+  game = doAction(game, { type: 'scrap' });
+  assert.equal(game.resources.silver, 10);
+  assert.equal(game.resources.cinder, 3);
+  assert.deepEqual(game.grids.backpack.map(stack => stack.id), ['pass']);
+  assert.equal(apply(game, { type: 'scrap' }).ok, false);
+  game = doAction(game, { type: 'depart', route: 'underworld', outcome: 'success', difficulty: 'early' });
+  while (game.pending) game = doAction(game, { type: 'advance', discard: true });
+  game = doAction(game, { type: 'expand-pack' });
+  assert.deepEqual(gridSize('backpack', game.backpackCapacity), [5, 6]);
+  assert.equal(game.resources.silver, 1);
+  game = doAction(game, { type: 'depart', route: 'surface', outcome: 'success', difficulty: 'mid' });
+  assert.equal(game.pending!.stops.length, 9);
+  while (game.pending) game = doAction(game, { type: 'advance', discard: true });
+  game.resources.bones = 42;
+  game.resources.bronze = 12;
+  game.resources.nightmare = 4;
+  const expanded = doAction(game, { type: 'expand-pack' });
+  assert.deepEqual(gridSize('backpack', expanded.backpackCapacity), [6, 6]);
+  const hard = doAction(expanded, { type: 'depart', route: 'underworld', outcome: 'success', difficulty: 'hard' });
+  assert.equal(hard.pending!.stops.length, 11);
+  assert(hard.pending!.stops.flat().every(id => findSpec(id)));
+});
+
+test('packed keys occupy cells until their event, then death removes remaining keys', () => {
+  const observed = new Set();
+  for (let seed = 1; seed < 35; seed++) {
+    let game = newGame(seed);
+    for (const key of keys) assert(insert(game.grids.backpack, 'backpack', key.id));
+    const outcome = seed % 2 ? 'okay' : 'success';
+    game = doAction(game, { type: 'depart', route: 'underworld', outcome, difficulty: 'early' });
+    const chosen = game.pending!.eventKey;
+    observed.add(chosen);
+    assert.equal(game.grids.backpack.length, 3);
+    game = doAction(game, { type: 'advance', discard: true });
+    assert.equal(game.grids.backpack.length, chosen ? 2 : 3);
+    assert.equal(game.grids.loot.length, chosen ? 3 : 2);
+    while (game.pending) game = doAction(game, { type: 'advance', discard: true });
+    assert.equal(game.grids.backpack.length, outcome === 'success' ? chosen ? 2 : 3 : 0);
+    assert.equal(game.resources.bones, 42);
+  }
+  assert.deepEqual(observed, new Set([null, ...keys.map(key => key.id)]));
+});
+
+test('legacy saves keep resources, keys, and progression including pending loot', () => {
+  const legacy = {
+    ...newGame(10), version: 1, backpackCapacity: 40,
+    grids: { backpack: [{ id: 'bones', amount: 17 }, { id: 'pass', amount: 1 }], stash: [{ id: 'silver', amount: 5 }], loot: [{ id: 'bones', amount: 6 }] },
+    pending: { route: 'underworld', outcome: 'success', eventKey: null, keepsake: null,
+      dice: newGame(10).equipped.map(id => ({ id, face: dice.find(entry => entry.id === id)!.faces[0] })), temporary: 'Legacy run' },
+    trips: 4, achievements: ['return', 'clear'],
+  };
+  const loaded = decode(JSON.stringify(legacy))!;
+  assert.equal(loaded.version, 2);
+  assert.equal(loaded.trips, 4);
+  assert.equal(loaded.backpackCapacity, 24);
+  assert.deepEqual(loaded.resources, { bones: 23, silver: 5 });
+  assert.equal(loaded.grids.backpack[0].id, 'pass');
+  assert.equal(loaded.pending?.stops.length, 1);
+  assert.equal(doAction(loaded, { type: 'advance', discard: false }).trips, 5);
   assert.deepEqual(decode(JSON.stringify(loaded)), loaded);
+});
+
+test('vendors, gifts, gardening and dice work from the resource balance', () => {
+  let game = newGame(11);
+  const setup = ['sundial', ...game.equipped.slice(1)];
+  assert.equal(apply(game, { type: 'save-dice', ids: setup }).ok, false);
+  game = doAction(game, { type: 'unlock-sigil', id: 'ember' });
+  game = doAction(game, { type: 'save-dice', ids: setup });
+  game = doAction(game, { type: 'gift', person: 'ivo' });
+  game = doAction(game, { type: 'equip-keepsake', id: 'star-chart' });
+  game = doAction(game, { type: 'plant', slot: 0, seed: 'nightshade-seed' });
+  game = doAction(game, { type: 'depart', route: 'underworld', outcome: 'bad', difficulty: 'early' });
+  assert.equal(game.pending?.keepsake, 'star-chart');
+  assert(game.pending?.dice.some(die => die.id === 'sundial'));
+  while (game.pending) game = doAction(game, { type: 'advance', discard: true });
+  game = doAction(game, { type: 'harvest', slot: 0 });
+  assert.equal(game.resources.nightshade, 1);
 });
