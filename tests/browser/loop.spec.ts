@@ -43,7 +43,7 @@ test('walks, gifts, trades, equips, and resumes an extracted death run', async (
   const board = await page.locator('.world').boundingBox();
   if (!board) throw new Error('Could not locate the map.');
   const x = board.x + board.width * .51;
-  const y = board.y + board.height * .75;
+  const y = board.y + board.height * .52;
   if (isMobile) await page.touchscreen.tap(x, y);
   else await page.mouse.click(x, y);
   await expect.poll(async () => player.evaluate(element => (element as HTMLElement).style.top)).not.toBe(before);
@@ -57,6 +57,7 @@ test('walks, gifts, trades, equips, and resumes an extracted death run', async (
   await close(page);
 
   const cabinet = await visit(page, 'Keepsakes');
+  await expect(page.locator('.current-room')).toHaveText('Copper Workshop');
   await cabinet.getByRole('button', { name: 'Equip Star Chart' }).click();
   await expect(cabinet.getByRole('button', { name: 'Unequip' })).toBeVisible();
   await close(page);
@@ -75,6 +76,11 @@ test('walks, gifts, trades, equips, and resumes an extracted death run', async (
   await clickOrTap(item(stash(page), 'bones'), isMobile);
   await clickOrTap(backpack(page).getByRole('button', { name: 'Backpack slot 1', exact: true }), isMobile);
   await expect(item(backpack(page), 'bones')).toHaveAttribute('aria-label', 'Bones, 32');
+  await cargo.getByRole('button', { name: 'Stash all' }).click();
+  await expect(item(stash(page), 'bones')).toHaveAttribute('aria-label', 'Bones, 32');
+  await expect(item(backpack(page), 'pass')).toHaveCount(1);
+  await cargo.getByRole('button', { name: 'Withdraw all' }).click();
+  await expect(item(backpack(page), 'bones')).toHaveAttribute('aria-label', 'Bones, 32');
   await expect(cargo).toBeVisible();
   await close(page);
 
@@ -84,13 +90,22 @@ test('walks, gifts, trades, equips, and resumes an extracted death run', async (
   await expect(altar.getByRole('heading', { name: 'Ember · Rank 1' })).toBeVisible();
   await close(page);
   const dice = await visit(page, 'Dice Box');
+  await dice.getByRole('button', { name: 'Unequip Flint' }).click();
+  await expect(dice.getByRole('button', { name: 'Save loadout' })).toBeDisabled();
+  await dice.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await visit(page, 'Dice Box');
+  await expect(dice.getByRole('button', { name: 'Unequip Flint' })).toBeVisible();
   await dice.getByRole('button', { name: 'Equip Sundial' }).click();
-  await expect(dice.locator('article').filter({ hasText: 'Sundial' }).getByRole('button', { name: 'Equipped' })).toBeDisabled();
-  await close(page);
+  await expect(dice.getByRole('button', { name: 'Save loadout' })).toBeDisabled();
+  await dice.getByRole('button', { name: 'Unequip Flint' }).click();
+  await expect(dice.getByRole('button', { name: 'Unequip Wick' })).toBeVisible();
+  await dice.getByRole('button', { name: 'Save loadout' }).click();
+  await expect(dice).toHaveCount(0);
 
   const gate = await visit(page, 'Run Gate');
   await expect(gate.getByText('Temporary run simulator')).toBeVisible();
   await expect(gate.locator('.loadout').getByText('Sundial')).toBeVisible();
+  await expect(gate.locator('.loadout').getByText('Flint')).toHaveCount(0);
   await expect(gate.locator('.loadout').getByText('Star Chart')).toBeVisible();
   await gate.getByRole('button', { name: /^Surface/ }).click();
   await gate.getByRole('button', { name: /^Okay run/ }).click();
@@ -113,11 +128,27 @@ test('walks, gifts, trades, equips, and resumes an extracted death run', async (
   await results.getByRole('button', { name: 'Return to outpost' }).click();
   await expect(results.getByText(/remaining loot stacks behind/)).toBeVisible();
   await results.getByRole('button', { name: 'Keep looting' }).click();
-  await expect(results.getByRole('button', { name: 'Return to outpost' })).toBeVisible();
+  await results.getByRole('button', { name: 'Take all loot' }).click();
+  await expect(loot(page).locator('[data-stack]')).toHaveCount(0);
+  await results.getByRole('button', { name: 'Move all to loot' }).click();
+  await expect(backpack(page).locator('[data-stack]')).toHaveCount(0);
+  await results.getByRole('button', { name: 'Take all loot' }).click();
+  await expect(loot(page).locator('[data-stack]')).toHaveCount(0);
   await results.getByRole('button', { name: 'Return to outpost' }).click();
-  await results.getByRole('button', { name: 'Leave remaining loot' }).click();
   await expect(results).toHaveCount(0);
   expect(errors).toEqual([]);
+});
+
+test('a map pin walks to another room and the camera follows across the river', async ({ page }) => {
+  await page.goto('./');
+  const outpost = page.locator('.world');
+  const initial = await outpost.boundingBox();
+  await page.getByRole('button', { name: 'Outpost Map', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Outpost Map' }).getByRole('button', { name: 'Walk to Foxglove Grove' }).click();
+  await expect(page.locator('.current-room')).toHaveText('River Crossing');
+  await expect(page.locator('.current-room')).toHaveText('Foxglove Grove');
+  await expect.poll(async () => (await outpost.boundingBox())!.x).toBeLessThan(initial!.x - 150);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
 });
 
 test('Bad and Successful runs consume or preserve keys according to the outcome', async ({ page }) => {

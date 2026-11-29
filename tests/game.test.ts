@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { broker, crops, decorations, deliveries, familiar, fishValues, items, keys, kudosTrade, people, rituals, routes, sigils } from '../src/content.ts';
 import { apply, decode, newGame, regionDrops, type Action, type Game } from '../src/game.ts';
 import { dimensions, insert, quantity, stackAt, type Stack } from '../src/inventory.ts';
-import { approach, distance, landmarks, pathBetween, spawn, walkable } from '../src/world.ts';
+import { approach, distance, landmarks, pathBetween, roomAt, rooms, spawn, walkable } from '../src/world.ts';
 
 function doAction(state: Game, action: Action): Game {
   const result = apply(state, action);
@@ -135,9 +135,10 @@ test('looting survives serialization and confirms any discarded rewards', () => 
 
 test('gifts, altar upgrades, gardening, deliveries and dice loadout persist', () => {
   let game = newGame(11);
-  assert.equal(apply(game, { type: 'equip-die', id: 'sundial' }).ok, false);
+  const setup = ['sundial', ...game.equipped.slice(1)];
+  assert.equal(apply(game, { type: 'save-dice', ids: setup }).ok, false);
   game = doAction(game, { type: 'unlock-sigil', id: 'ember' });
-  game = doAction(game, { type: 'equip-die', id: 'sundial' });
+  game = doAction(game, { type: 'save-dice', ids: setup });
   game = doAction(game, { type: 'gift', person: 'vesper' });
   game = doAction(game, { type: 'equip-keepsake', id: 'pressed-leaf' });
   give(game, 'nectar');
@@ -155,6 +156,8 @@ test('gifts, altar upgrades, gardening, deliveries and dice loadout persist', ()
   game = doAction(game, { type: 'depart', route: 'underworld', outcome: 'bad' });
   assert.equal(game.pending?.keepsake, 'pressed-leaf');
   assert(game.pending?.dice.some(die => die.id === 'sundial'));
+  assert(game.pending?.dice.some(die => die.id === 'wick'));
+  assert.deepEqual(decode(JSON.stringify(game)), game);
   assert.equal(quantity(game.grids.loot, 'bones'), 16);
   assert.equal(quantity(game.grids.loot, 'moly'), 2);
   game = doAction(game, { type: 'return', discard: true });
@@ -186,15 +189,19 @@ test('the most crowded run tables fit and invalid saves are rejected', () => {
 });
 
 test('every station can be approached and the path routes around blocked footprints', () => {
-  for (const landmark of landmarks) {
-    const near = approach(landmark, spawn);
-    assert(near, landmark.name);
-    assert(distance(near, landmark) < 3.4);
-    const path = pathBetween(spawn, near);
-    assert(path?.length, landmark.name);
+  for (const room of rooms) {
+    assert(pathBetween(spawn, room));
+    for (const landmark of landmarks) {
+      assert.equal(roomAt(landmark)?.id, landmark.room, landmark.name);
+      const near = approach(landmark, room);
+      assert(near, landmark.name);
+      assert(distance(near, landmark) < 3.4);
+      const path = pathBetween(room, near);
+      assert(path?.length, room.name + ' to ' + landmark.name);
+    }
   }
-  const from = { x: 33, y: 62 };
-  const to = { x: 41, y: 68 };
+  const from = { x: 53.1, y: 50.7 };
+  const to = { x: 58.1, y: 50.7 };
   const path = pathBetween(from, to);
   assert(path && path.length > 1);
   let prior = from;
@@ -203,4 +210,43 @@ test('every station can be approached and the path routes around blocked footpri
     prior = point;
   }
   assert.equal(pathBetween(spawn, { x: 1, y: 1 }), null);
+});
+
+test('loadout saves require five distinct unlocked dice and accept legacy lineups', () => {
+  const game = newGame(11);
+  assert.deepEqual(decode(JSON.stringify(game)), game);
+  for (const ids of [game.equipped.slice(1), [...game.equipped, 'sundial'], Array(5).fill('flint'), ['bogus', ...game.equipped.slice(1)]]) {
+    const result = apply(game, { type: 'save-dice', ids });
+    assert.equal(result.ok, false);
+    assert.equal(result.state, game);
+  }
+});
+
+test('bulk transfers merge what fits and retain overflow and event keys', () => {
+  let game = newGame(1);
+  give(game, 'pass');
+  assert.equal(apply(game, { type: 'transfer-all', from: 'loot', to: 'backpack' }).ok, false);
+  game = doAction(game, { type: 'transfer-all', from: 'backpack', to: 'stash' });
+  assert.equal(stock(game, 'pass'), 1);
+  assert.equal(game.grids.backpack.length, 1);
+  assert.equal(quantity(game.grids.stash, 'bones'), 42);
+  assert.equal(apply(game, { type: 'transfer-all', from: 'backpack', to: 'stash' }).ok, false);
+  game = doAction(game, { type: 'transfer-all', from: 'stash', to: 'backpack' });
+  assert.equal(stock(game, 'bones'), 42);
+  assert.equal(game.grids.stash.length, 0);
+  game = doAction(game, { type: 'depart', route: 'surface', outcome: 'success' });
+  assert.equal(apply(game, { type: 'transfer-all', from: 'backpack', to: 'stash' }).ok, false);
+
+  const packedKey = stock(game, 'pass');
+  game = doAction(game, { type: 'transfer-all', from: 'backpack', to: 'loot' });
+  assert.equal(stock(game, 'pass'), packedKey);
+  const incoming = quantity(game.grids.loot, 'bones');
+  give(game, 'bones', 95);
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 10; x++) {
+    if (!stackAt(game.grids.backpack, x, y)) game.grids.backpack.push({ id: 'lotus', amount: items.lotus.cap, x, y });
+  }
+  game = doAction(game, { type: 'transfer-all', from: 'loot', to: 'backpack' });
+  assert.equal(stock(game, 'bones'), 99);
+  assert.equal(quantity(game.grids.loot, 'bones'), incoming - 4);
+  assert.deepEqual(decode(JSON.stringify(game)), game);
 });

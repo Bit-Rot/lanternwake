@@ -25,15 +25,8 @@ button:disabled { cursor: default; }
 button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--mint); outline-offset: 3px; }
 p, h1, h2, h3 { margin: 0; }
 #app { width: 100%; height: 100dvh; min-height: 360px; position: relative; isolation: isolate; overflow: hidden; }
-.field { position: absolute; inset: 0; overflow: hidden; background: radial-gradient(ellipse at 53% 30%, #25313b, #12101a 75%); }
-.portrait-field::before {
-  content: ""; position: absolute; inset: -12px; pointer-events: none;
-  background: linear-gradient(#10132085, #15111e2e 28%, #1d17224f 76%, #15101bed), var(--sanctuary) center / cover;
-  filter: blur(8px) brightness(.64);
-}
-.portrait-field .world { mask-image: linear-gradient(transparent, #000 24px, #000 calc(100% - 24px), transparent); }
-
-.world { position: absolute; overflow: hidden; isolation: isolate; touch-action: manipulation; }
+.field { position: absolute; inset: 0; overflow: clip; background: radial-gradient(ellipse at 53% 30%, #25313b, #12101a 75%); }
+.world { position: absolute; top: 0; left: 0; overflow: hidden; isolation: isolate; touch-action: manipulation; }
 .sanctuary, .world-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .sanctuary { object-fit: cover; user-select: none; }
 .world-canvas { z-index: 101; display: block; }
@@ -42,7 +35,7 @@ p, h1, h2, h3 { margin: 0; }
 .world:not(.canvas-unavailable) .actor-fallback.texture-ready { visibility: hidden; }
 
 .player-shadow {
-  position: absolute; z-index: 2; width: 4%; min-width: 30px; height: 2.3%; border-radius: 50%;
+  position: absolute; z-index: 2; width: 2.4%; min-width: 30px; height: 1.4%; border-radius: 50%;
   transform: translate(-50%, -50%); background: radial-gradient(ellipse, #080a13aa, #0b0a1600 70%);
   pointer-events: none;
 }
@@ -82,6 +75,14 @@ p, h1, h2, h3 { margin: 0; }
 .landmark:hover .landmark-name, .landmark:focus-visible .landmark-name, .landmark.is-target .landmark-name {
   color: #e2fff3; border-color: #a0ebce; background: #233c3d;
 }
+.room-sign, .room-pin {
+  position: absolute; transform: translate(-50%, -50%); z-index: 109;
+  padding: 6px 9px; border-radius: 4px; border: 1px solid #8aa999;
+  background: #172b2bea; color: #e0f3d7; font-size: 12px; font-weight: 700; text-align: center;
+  box-shadow: 0 2px 8px #070e14cc;
+}
+.room-sign { white-space: nowrap; }
+.room-sign:hover, .room-pin:hover { background: #396456; border-color: var(--mint); }
 
 .hud {
   position: absolute; z-index: 120; top: 0; left: 0; right: 0; display: grid;
@@ -98,7 +99,7 @@ p, h1, h2, h3 { margin: 0; }
   font: 600 clamp(23px, 2.6vw, 38px)/1 var(--display); letter-spacing: .055em; text-shadow: 0 2px 8px #0b0a16;
   color: #fff0d5;
 }
-.brand p { color: #e0bb87; font-size: 11px; font-weight: 650; letter-spacing: .25em; margin-top: 6px; text-shadow: 0 1px 4px black; }
+.brand p { color: #e0bb87; font-size: 11px; font-weight: 650; letter-spacing: .21em; margin-top: 6px; text-shadow: 0 1px 4px black; text-transform: uppercase; }
 .trip-pill {
   display: flex; align-items: center; gap: 8px; min-height: 33px; margin-top: 2px; padding: 6px 13px;
   border: 1px solid #ac8f7770; color: #efe1cc; background: #1b1927d4; border-radius: 20px; font-size: 12px; font-weight: 600;
@@ -202,6 +203,12 @@ kbd { font: 700 11px/1 "Segoe UI", sans-serif; padding: 4px 5px; border: 1px sol
 .badge.minted { color: #d5ffe9; border-color: #589984; background: #244538; }
 
 .panel-guide { grid-template-columns: 1fr 1fr; align-items: start; gap: 16px; }
+.room-overview {
+  grid-column: 1/-1; position: relative; width: min(100%, 510px); justify-self: center;
+  overflow: hidden; border: 1px solid #756685; border-radius: 8px; background: #10191a;
+}
+.room-overview-art { display: block; width: 100%; aspect-ratio: 3 / 2; }
+.room-pin { z-index: 1; max-width: 25%; line-height: 1.15; }
 .wayfinder-group { display: grid; gap: 5px; }
 .eyebrow { color: #e6bb88; text-transform: uppercase; font-size: 11px; letter-spacing: .16em; font-weight: 800; }
 .wayfinder-group h3 { margin: 1px 0 3px; }
@@ -223,6 +230,7 @@ kbd { font: 700 11px/1 "Segoe UI", sans-serif; padding: 4px 5px; border: 1px sol
 .bag-hint { margin-top: 10px; color: #c5b6cb; font-size: 13px; line-height: 1.45; }
 .bag-hint strong { color: var(--gold); }
 .bag-hint.selected-hint > span { color: var(--mint); }
+.transfer-actions { display: flex; gap: 7px; flex-wrap: wrap; }
 .item-grid {
   display: grid; grid-template-columns: repeat(var(--cols), 1fr); grid-template-rows: repeat(var(--rows), 1fr);
   width: 100%; aspect-ratio: var(--cols) / var(--rows); padding: 0; isolation: isolate; background: #2b2639;
@@ -257,6 +265,12 @@ kbd { font: 700 11px/1 "Segoe UI", sans-serif; padding: 4px 5px; border: 1px sol
 .plot:hover, .route:hover { border-color: #c0a7cb; }
 
 .dice-list { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.dice-toolbar {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; flex-wrap: wrap; gap: 7px;
+  padding: 8px; background: #282136; border: 1px solid #76647e; border-radius: 5px;
+}
+.dice-tally { margin-right: auto; color: var(--gold); font-size: 14px; }
+.dice-tally.over-capacity { color: #f5aaac; }
 .die-card { display: grid; gap: 7px; align-content: start; padding: 9px; border: 1px solid #6e5a7d; border-radius: 6px; background: #241b31; }
 .die-card.equipped { background: #20322f; border-color: #669785; }
 .die-head { display: flex; align-items: center; gap: 7px; }
@@ -343,6 +357,7 @@ kbd { font: 700 11px/1 "Segoe UI", sans-serif; padding: 4px 5px; border: 1px sol
   .landmark-name { font-size: 11px; padding: 4px 6px; gap: 4px; }
   .landmark-icon { font-size: 12px; }
   .landmark-gate .landmark-name { padding: 6px 8px; }
+  .room-sign, .room-pin { font-size: 10px; padding: 5px; }
   .panel, .panel.wide { width: calc(100% - 16px); max-height: calc(100dvh - 18px); }
   .panel-top { padding: 10px 12px; }
   .panel-content { padding: 12px; gap: 8px; }

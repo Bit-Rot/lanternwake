@@ -186,7 +186,6 @@ export const people = [
     date: 'Mara sets two cups on the cooling anvil. By dawn you’ve told each other every story you used to keep for the road.' },
 ] as const;
 export type PersonId = typeof people[number]['id'];
-export const roles = ['Striker', 'Skirmisher', 'Warden', 'Mender', 'Channeler'] as const;
 export const dice = [
   { id: 'flint', name: 'Flint', role: 'Striker', glyph: '✹', faces: ['Hit 3', 'Guard 1', 'Hit 2', 'Hit 1', 'Hit 2', 'Blank'] },
   { id: 'moth', name: 'Moth', role: 'Skirmisher', glyph: '◈', faces: ['Range 2', 'Dodge', 'Hit 1', 'Blank', 'Pierce 2', 'Blank'] },

@@ -1,12 +1,13 @@
 
 import {
   broker, crops, decorations, deliveries, dice, familiar, fishId, fishValues, items, keys, kudosTrade, people,
-  rituals, roles, routes, sigils, zones, type Cost, type Goal, type KeyId, type Offer, type Outcome, type PersonId,
+  rituals, routes, sigils, zones, type Cost, type Goal, type KeyId, type Offer, type Outcome, type PersonId,
   type Route, type Zone,
 } from './content.ts';
-import { insert, move, quantity, spend, trade, validGrid, type Container, type Grid, type Place } from './inventory.ts';
+import { insert, move, quantity, spend, trade, transferAll, validGrid, type Container, type Grid, type Place, type Transfer } from './inventory.ts';
 
 export const saveKey = 'lanternwake-progress-v1';
+export const loadoutSize = 5;
 export const outcomeLabels: Record<Outcome, string> = { bad: 'Bad run', okay: 'Okay run', success: 'Successful run' };
 const depth: Record<Outcome, number> = { bad: 1, okay: 2, success: 4 };
 const offerById = Object.fromEntries([...broker, ...rituals, ...familiar, ...decorations, ...deliveries].map(offer => [offer.id, offer]));
@@ -47,7 +48,9 @@ export type Game = {
 };
 export type Action =
   | { type: 'move'; from: Place; to: Place }
-  | { type: 'offer' | 'fish' | 'kudos' | 'equip-die' | 'equip-keepsake' | 'unlock-sigil' | 'toggle-sigil' | 'rank-sigil'; id: string }
+  | ({ type: 'transfer-all' } & Transfer)
+  | { type: 'save-dice'; ids: readonly string[] }
+  | { type: 'offer' | 'fish' | 'kudos' | 'equip-keepsake' | 'unlock-sigil' | 'toggle-sigil' | 'rank-sigil'; id: string }
   | { type: 'gift'; person: PersonId }
   | { type: 'plant'; slot: number; seed: string }
   | { type: 'harvest'; slot: number }
@@ -64,7 +67,7 @@ export function newGame(seed = crypto.getRandomValues(new Uint32Array(1))[0]): G
   return {
     version: 1, seed, grids: { backpack, stash: [], loot: [] },
     trips: 0, attempt: { underworld: 0, surface: 0 },
-    hearts: { vesper: 0, ivo: 0, mara: 0 }, equipped: dice.slice(0, 5).map(die => die.id),
+    hearts: { vesper: 0, ivo: 0, mara: 0 }, equipped: dice.slice(0, loadoutSize).map(die => die.id),
     keepsake: null, flags: [], achievements: [], sigils: {}, grasp: 2,
     garden: [null, null, null], parcel: null, pending: null,
   };
@@ -72,6 +75,11 @@ export function newGame(seed = crypto.getRandomValues(new Uint32Array(1))[0]): G
 
 function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
+function validLoadout(ids: readonly string[], achievements: readonly Goal[]): boolean {
+  return ids.length === loadoutSize && new Set(ids).size === loadoutSize && ids.every(id =>
+    dice.some(die => die.id === id && (!('goal' in die) || achievements.includes(die.goal))));
 }
 
 export function decode(raw: string | null): Game | null {
@@ -83,11 +91,11 @@ export function decode(raw: string | null): Game | null {
         !save.grids || !validGrid(save.grids.backpack, 'backpack') ||
         !validGrid(save.grids.stash, 'stash') || !validGrid(save.grids.loot, 'loot') ||
         !people.every(person => isCount(save.hearts?.[person.id]) && save.hearts[person.id] <= 3) ||
-        !Array.isArray(save.equipped) || save.equipped.length !== roles.length ||
-        !roles.every((role, i) => dice.some(die => die.role === role && die.id === save.equipped[i])) ||
+        !Array.isArray(save.equipped) ||
         (save.keepsake !== null && !people.some(person => person.keepsake === save.keepsake)) ||
         !Array.isArray(save.flags) || !save.flags.every(flag => knownFlags.has(flag)) ||
         !Array.isArray(save.achievements) || !save.achievements.every(goal => knownGoals.includes(goal)) ||
+        !validLoadout(save.equipped, save.achievements) ||
         !isCount(save.grasp) || save.grasp < 2 || save.grasp > 6 ||
         !save.sigils || Array.isArray(save.sigils) || Object.entries(save.sigils).some(([id, sigil]) =>
           !sigils.some(def => def.id === id) || !isCount(sigil?.rank) ||
@@ -100,9 +108,9 @@ export function decode(raw: string | null): Game | null {
       if (!run || !Object.hasOwn(routes, run.route) || !Object.hasOwn(depth, run.outcome) ||
           (run.eventKey !== null && !keys.some(key => key.id === run.eventKey)) ||
           !Array.isArray(run.lost) || !run.lost.every(id => keys.some(key => key.id === id)) ||
-          !Array.isArray(run.dice) || run.dice.length !== roles.length ||
-          !run.dice.every((roll, i) => dice.some(die =>
-            die.id === roll.id && die.role === roles[i] && die.faces.some(face => face === roll.face))) ||
+          !Array.isArray(run.dice) || !validLoadout(run.dice.map(roll => roll.id), save.achievements) ||
+          !run.dice.every(roll => dice.some(die =>
+            die.id === roll.id && die.faces.some(face => face === roll.face))) ||
           typeof run.temporary !== 'string') return null;
     } else if (save.grids.loot.length) return null;
     return save;
@@ -225,7 +233,7 @@ function depart(state: Game, route: Route, outcome: Outcome): string | null {
 
 export function apply(previous: Game, action: Action): Result {
   const fail = (message: string): Result => ({ state: previous, message, ok: false });
-  if (previous.pending && action.type !== 'move' && action.type !== 'return') return fail('Finish gathering your loot first.');
+  if (previous.pending && action.type !== 'move' && action.type !== 'transfer-all' && action.type !== 'return') return fail('Finish gathering your loot first.');
   const state = structuredClone(previous);
   const done = (message: string): Result => ({ state, message, ok: true });
   const transact = (cost: Cost, reward?: Cost): string | null => {
@@ -239,14 +247,25 @@ export function apply(previous: Game, action: Action): Result {
     if (offer.requires && !state.flags.includes(offer.requires)) return 'Complete the prerequisite first.';
     return null;
   };
+  const unavailable = (from: Container, to: Container) => {
+    const closed = state.pending ? 'stash' : 'loot';
+    if (from !== closed && to !== closed) return null;
+    return state.pending ? 'The stash is back at camp.' : 'There is no loot bag open.';
+  };
 
   switch (action.type) {
     case 'move': {
-      const endpoints = [action.from.container, action.to.container];
-      if (state.pending && endpoints.includes('stash')) return fail('The stash is back at camp.');
-      if (!state.pending && endpoints.includes('loot')) return fail('There is no loot bag open.');
-      const error = move(state.grids, action.from, action.to);
+      const error = unavailable(action.from.container, action.to.container) ?? move(state.grids, action.from, action.to);
       return error ? fail(error) : done('Item moved.');
+    }
+    case 'transfer-all': {
+      const error = unavailable(action.from, action.to);
+      if (error) return fail(error);
+      const { moved, keysStayed, ranOutOfSpace } = transferAll(state.grids, action);
+      const notes = [ranOutOfSpace ? 'Remaining items need more space.' : '', keysStayed ? 'Event keys stayed in your backpack.' : '']
+        .filter(Boolean).join(' ');
+      if (!moved) return fail(notes || 'This container is empty.');
+      return done(moved + (moved === 1 ? ' item moved.' : ' items moved.') + (notes ? ' ' + notes : ''));
     }
     case 'offer': {
       const offer = offerById[action.id];
@@ -277,11 +296,10 @@ export function apply(previous: Game, action: Action): Result {
       if (hearts === 2) earn(state, 'bond');
       return done(hearts === 2 ? 'A date with ' + person.name + '.' : 'Your bond grew.');
     }
-    case 'equip-die': {
-      const die = dice.find(entry => entry.id === action.id);
-      if (!die || ('goal' in die && !state.achievements.includes(die.goal))) return fail('This die is still locked.');
-      state.equipped[roles.indexOf(die.role)] = die.id;
-      return done(die.name + ' equipped.');
+    case 'save-dice': {
+      if (!validLoadout(action.ids, state.achievements)) return fail('Choose five different unlocked dice.');
+      state.equipped = [...action.ids];
+      return done('Loadout saved.');
     }
     case 'equip-keepsake': {
       const owner = people.find(person => person.keepsake === action.id);

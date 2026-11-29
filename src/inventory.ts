@@ -29,7 +29,7 @@ function fits(grid: Grid, id: string, container: Container, x: number, y: number
   });
 }
 
-export function insert(grid: Grid, container: Container, id: string, amount: number): boolean {
+function fill(grid: Grid, container: Container, id: string, amount: number): number {
   const limit = items[id].cap;
   for (const stack of grid) {
     if (stack.id !== id) continue;
@@ -46,7 +46,11 @@ export function insert(grid: Grid, container: Container, id: string, amount: num
       amount -= placed;
     }
   }
-  return amount === 0;
+  return amount;
+}
+
+export function insert(grid: Grid, container: Container, id: string, amount: number): boolean {
+  return fill(grid, container, id, amount) === 0;
 }
 
 export function spend(grid: Grid, cost: Cost): boolean {
@@ -76,14 +80,41 @@ export function trade(grid: Grid, cost: Cost, reward: Cost = {}): Grid | string 
 }
 
 export type Place = { container: Container; x: number; y: number };
+export type Transfer = { from: 'backpack'; to: 'loot' | 'stash' } | { from: 'loot' | 'stash'; to: 'backpack' };
+
+export function transferAll(grids: Record<Container, Grid>, { from, to }: Transfer) {
+  const source = grids[from];
+  const destination = grids[to];
+  const area = (stack: Stack) => items[stack.id].w * items[stack.id].h;
+  const ordered = [...source].sort((a, b) => area(b) - area(a) || a.y - b.y || a.x - b.x);
+  let moved = 0;
+  let keysStayed = false;
+  let ranOutOfSpace = false;
+  for (const stack of ordered) {
+    if (!canTransfer(stack.id, to)) {
+      keysStayed = true;
+      continue;
+    }
+    const remaining = fill(destination, to, stack.id, stack.amount);
+    moved += stack.amount - remaining;
+    if (remaining) {
+      stack.amount = remaining;
+      ranOutOfSpace = true;
+    } else source.splice(source.indexOf(stack), 1);
+  }
+  return { moved, keysStayed, ranOutOfSpace };
+}
+
+function canTransfer(id: string, to: Container): boolean {
+  return to === 'backpack' || items[id].kind !== 'key';
+}
 
 export function move(grids: Record<Container, Grid>, from: Place, to: Place): string | null {
   const source = grids[from.container];
   const destination = grids[to.container];
   const stack = stackAt(source, from.x, from.y);
   if (!stack) return 'Select an item first.';
-  if (to.container === 'loot' && from.container !== 'loot') return 'The loot bag only holds run rewards.';
-  if (to.container === 'stash' && items[stack.id].kind === 'key') return 'Event keys stay in your backpack.';
+  if (!canTransfer(stack.id, to.container)) return 'Event keys stay in your backpack.';
   const other = stackAt(destination, to.x, to.y);
   if (other && other !== stack && other.id === stack.id) {
     const transferred = Math.min(stack.amount, items[stack.id].cap - other.amount);

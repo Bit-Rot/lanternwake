@@ -3,10 +3,10 @@ import {
   broker, crops, decorations, deliveries, dice, familiar, fishValues, goals, items, keepsakes, keys, kinds, kudosTrade,
   people, rituals, routes, sigils, zones, type Cost, type Offer, type Route,
 } from './content.ts';
-import { outcomeLabels, usedGrasp, type Action, type Game } from './game.ts';
+import { loadoutSize, outcomeLabels, usedGrasp, type Action, type Game } from './game.ts';
 import { quantity } from './inventory.ts';
 import { button, el, picture } from './elements.ts';
-import { landmarks, type LandmarkId } from './world.ts';
+import { landmarks, rooms, type LandmarkId, type RoomId } from './world.ts';
 import type { Bags } from './bag-view.ts';
 
 export type Page = LandmarkId | 'guide' | 'backpack' | 'journal' | 'loot';
@@ -24,6 +24,9 @@ type PanelConfig = {
   route: Route;
   plot: number;
   discard: boolean;
+  draftDice: readonly string[];
+  toggleDie: (id: string) => void;
+  cancelLoadout: () => void;
   bags: Bags;
   action: (action: Action) => void;
   setTab: (tab: string) => void;
@@ -31,6 +34,7 @@ type PanelConfig = {
   setPlot: (plot: number) => void;
   setDiscard: (discard: boolean) => void;
   go: (id: LandmarkId) => void;
+  goToRoom: (id: RoomId) => void;
 };
 
 function help(text: string) { return el('p', 'panel-help', text); }
@@ -56,6 +60,7 @@ export function buildPanel(config: PanelConfig): HTMLElement {
     return control;
   }));
   const price = (cost: Cost) => el('span', 'price' + (canPay(cost) ? '' : ' shortfall'), costText(cost));
+  const transferable = () => pack.some(stack => items[stack.id].kind !== 'key');
   const row = (heading: string, description: string, controls: HTMLElement, cost?: Cost, icon?: string) =>
     el('article', 'offer', icon ? el('span', 'aside-glyph', icon) : null,
       el('div', 'offer-copy', el('h3', '', heading), el('p', '', description)),
@@ -77,12 +82,22 @@ export function buildPanel(config: PanelConfig): HTMLElement {
   if (page === 'backpack') {
     content.append(bags.view('backpack'));
   } else if (page === 'stash') {
-    content.append(help('Store materials here to free backpack space. Withdraw what you need before shopping or gifting.'), bags.view('backpack', 'stash'));
+    content.append(help('Store materials here to free backpack space. Withdraw what you need before shopping or gifting.'),
+      el('div', 'transfer-actions',
+        act('Stash all', { type: 'transfer-all', from: 'backpack', to: 'stash' }, !transferable(), 'button primary'),
+        act('Withdraw all', { type: 'transfer-all', from: 'stash', to: 'backpack' }, state.grids.stash.length === 0)),
+      bags.view('backpack', 'stash'));
   } else if (page === 'guide') {
-    const groups = { departure: 'Departure', people: 'Companions', loadout: 'Loadout', supplies: 'Supplies' };
-    for (const [group, label] of Object.entries(groups)) {
-      const list = el('div', 'wayfinder-group', el('h3', 'eyebrow', label));
-      for (const site of landmarks.filter(entry => entry.group === group)) {
+    const overview = el('div', 'room-overview', picture('outpost', 'room-overview-art'));
+    content.append(overview);
+    for (const room of rooms) {
+      const pin = button(room.name, () => config.goToRoom(room.id), 'room-pin');
+      pin.style.left = room.x + '%';
+      pin.style.top = room.y + '%';
+      pin.setAttribute('aria-label', 'Walk to ' + room.name);
+      overview.append(pin);
+      const list = el('div', 'wayfinder-group', el('h3', 'eyebrow', room.name));
+      for (const site of landmarks.filter(entry => entry.room === room.id)) {
         const control = button('', () => go(site.id), 'wayfinder-row');
         control.setAttribute('aria-label', site.name);
         control.setAttribute('aria-description', site.description);
@@ -174,17 +189,27 @@ export function buildPanel(config: PanelConfig): HTMLElement {
         controls, progress?.rank === 3 ? undefined : cost, sigil.symbol));
     }
   } else if (page === 'dice') {
-    content.append(help('Equip one die for each role. Locked dice open when you earn their achievement.'));
+    const { draftDice, toggleDie, cancelLoadout } = config;
+    const extra = draftDice.length - loadoutSize;
+    const tally = el('strong', 'dice-tally' + (extra > 0 ? ' over-capacity' : ''),
+      draftDice.length + ' / ' + loadoutSize + ' dice selected');
+    tally.setAttribute('role', 'status');
+    const cancel = button('Cancel', cancelLoadout);
+    cancel.dataset.focusKey = 'cancel-loadout';
+    content.append(el('div', 'dice-toolbar', tally, cancel,
+      act('Save loadout', { type: 'save-dice', ids: draftDice }, draftDice.length !== loadoutSize, 'button primary')),
+      help(extra > 0 ? 'Unequip ' + extra + (extra === 1 ? ' die' : ' dice') + ' to save.' : 'Choose any five unlocked dice for your next run.'));
     const list = el('div', 'dice-list');
     for (const die of dice) {
       const locked = 'goal' in die && !state.achievements.includes(die.goal);
-      const equipped = state.equipped.some(id => id === die.id);
+      const equipped = draftDice.includes(die.id);
+      const toggle = button(locked ? 'Locked' : (equipped ? 'Unequip ' : 'Equip ') + die.name,
+        () => toggleDie(die.id), 'button', locked);
+      toggle.dataset.focusKey = 'toggle-die-' + die.id;
       const faceList = el('div', 'die-faces', ...die.faces.map(face => el('span', face === 'Blank' ? 'face blank' : 'face', face)));
       list.append(el('article', 'die-card' + (equipped ? ' equipped' : ''),
         el('div', 'die-head', el('span', 'die-glyph', die.glyph), el('div', '', el('small', 'eyebrow', die.role), el('h3', '', die.name))),
-        faceList, locked && 'goal' in die ? el('p', 'lock-text', goals[die.goal].description) : null,
-        act(equipped ? 'Equipped' : locked ? 'Locked' : 'Equip ' + die.name,
-          { type: 'equip-die', id: die.id }, locked || equipped)));
+        faceList, locked && 'goal' in die ? el('p', 'lock-text', goals[die.goal].description) : null, toggle));
     }
     content.append(list);
   } else if (page === 'keepsakes') {
@@ -233,9 +258,12 @@ export function buildPanel(config: PanelConfig): HTMLElement {
       loadout(run.dice.map(die => die.id), run.keepsake, run.dice.map(die => die.face)),
       help(run.temporary + ' appeared during this run.'),
       worn ? help(worn.name + ' · ' + worn.description) : null);
-    content.append(report, bags.view('loot', 'backpack'));
+    content.append(report, el('div', 'transfer-actions',
+      act('Take all loot', { type: 'transfer-all', from: 'loot', to: 'backpack' }, state.grids.loot.length === 0, 'button primary'),
+      act('Move all to loot', { type: 'transfer-all', from: 'backpack', to: 'loot' }, !transferable())),
+      bags.view('loot', 'backpack'));
     if (discard) {
-      content.append(el('div', 'panel-footer', el('p', '', 'Leave ' + state.grids.loot.length + ' remaining loot stacks behind?'),
+      content.append(el('div', 'panel-footer', el('p', '', 'Leave ' + state.grids.loot.length + ' remaining loot stacks behind? Everything still in the loot bag will be discarded.'),
         button('Keep looting', () => setDiscard(false)), act('Leave remaining loot', { type: 'return', discard: true }, false, 'button danger')));
     } else {
       content.append(el('div', 'panel-footer', button('Return to outpost', () => {

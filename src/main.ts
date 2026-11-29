@@ -19,6 +19,7 @@ let route: Route = 'underworld';
 let tab = '';
 let plot = 0;
 let discard = false;
+let draftDice: string[] = [];
 let focusBack: HTMLElement | null = null;
 let toastTimer: number | undefined;
 
@@ -45,12 +46,13 @@ dialog.append(dialogTop, panelBody, panelMessage);
 root.append(field, hud, bottom, toast, dialog);
 toast.hidden = true;
 
-const scene = new HubScene(field, id => open(id));
+const roomName = el('p', 'current-room', 'Lantern Plaza');
+const scene = new HubScene(field, id => open(id), name => { roomName.textContent = name; });
 const bags = new Bags(dialog, () => state.grids, (from, to) => action({ type: 'move', from, to }), repaint);
 
 const crest = el('span', 'crest', '☾');
 crest.setAttribute('aria-hidden', 'true');
-const brand = el('div', 'brand', crest, el('div', '', el('h1', '', 'Lanternwake'), el('p', '', 'THE RIVER OUTPOST')));
+const brand = el('div', 'brand', crest, el('div', '', el('h1', '', 'Lanternwake'), roomName));
 const trip = el('span', 'trip-count');
 const coins = new Map<string, HTMLElement>();
 const wallet = el('div', 'wallet');
@@ -114,6 +116,13 @@ function repaint() {
   const scroll = panelBody.scrollTop;
   panelBody.replaceChildren(buildPanel({
     state, page, tab, route, plot, discard, bags, action,
+    draftDice,
+    toggleDie: id => {
+      if (draftDice.includes(id)) draftDice = draftDice.filter(die => die !== id);
+      else draftDice = [...draftDice, id];
+      repaint();
+    },
+    cancelLoadout: () => open(null),
     setTab: value => { tab = value; repaint(); },
     setRoute: value => { route = value; repaint(); },
     setPlot: value => { plot = value; repaint(); },
@@ -123,13 +132,15 @@ function repaint() {
       panelBody.querySelector<HTMLButtonElement>(value ? '.danger' : '.panel-footer button')?.focus();
     },
     go: id => { open(null, false); scene.visit(id); },
+    goToRoom: id => { open(null, false); scene.visitRoom(id); },
   }));
   panelBody.scrollTop = scroll;
   if (focusKey) {
     const selector = '[data-focus-key="' + CSS.escape(focusKey) + '"]';
     const control = panelBody.querySelector<HTMLElement>('[data-stack]' + selector) ?? panelBody.querySelector<HTMLElement>(selector);
     if (control && !control.matches(':disabled')) control.focus({ preventScroll: true });
-    else close.focus({ preventScroll: true });
+    else if (!close.hidden) close.focus({ preventScroll: true });
+    else dialogTitle.focus({ preventScroll: true });
   }
 }
 
@@ -138,6 +149,7 @@ function open(next: Page | null, restore = true) {
   if (next === page && dialog.open) return;
   if (!page && next && document.activeElement instanceof HTMLElement) focusBack = document.activeElement;
   page = next;
+  draftDice = next === 'dice' ? [...state.equipped] : [];
   scene.stop();
   bags.clear();
   tab = '';
@@ -153,11 +165,11 @@ function open(next: Page | null, restore = true) {
   dialog.dataset.panel = next;
   dialog.classList.toggle('wide', ['loot', 'stash', 'dice', 'guide'].includes(next));
   dialogTitle.textContent = panels[next];
-  close.hidden = next === 'loot';
+  close.hidden = next === 'loot' || next === 'dice';
   repaint();
   panelBody.scrollTop = 0;
   if (!dialog.open) dialog.showModal();
-  if (next === 'loot') {
+  if (close.hidden) {
     dialogTitle.tabIndex = -1;
     dialogTitle.focus({ preventScroll: true });
   } else close.focus({ preventScroll: true });
@@ -170,10 +182,15 @@ function action(request: Action): boolean {
     return false;
   }
   state = result.state;
+  if (request.type === 'transfer-all') {
+    bags.clear();
+    discard = false;
+  }
   let saved = true;
   try { localStorage.setItem(saveKey, JSON.stringify(state)); }
   catch { saved = false; }
   if (request.type === 'depart') open('loot');
+  else if (request.type === 'save-dice') open(null);
   else if (request.type === 'return') {
     scene.returnToCamp();
     open(null);
