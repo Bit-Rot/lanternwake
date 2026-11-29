@@ -1,0 +1,22 @@
+{
+  "name": "lanternwake",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 4192 --strictPort",
+    "check": "tsc --noEmit",
+    "build": "vite build --base ./",
+    "test": "node --test tests/*.test.ts",
+    "test:browser": "playwright test"
+  },
+  "dependencies": { "three": "0.187.0" },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "24.10.2",
+    "@types/three": "0.187.0",
+    "typescript": "5.9.3",
+    "vite": "7.2.2"
+  }
+}

@@ -1,0 +1,148 @@
+
+import { expect, test, type Locator, type Page } from '@playwright/test';
+import { apply, newGame, saveKey } from '../../src/game.ts';
+import { insert } from '../../src/inventory.ts';
+
+test.setTimeout(60000);
+
+async function visit(page: Page, name: string) {
+  await page.getByRole('button', { name: 'Outpost Map', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Outpost Map' }).getByRole('button', { name: new RegExp('^' + name + '\\b') }).click();
+  const dialog = page.getByRole('dialog', { name, exact: true });
+  await expect(dialog).toBeVisible({ timeout: 12000 });
+  return dialog;
+}
+const close = (page: Page) => page.getByRole('button', { name: 'Close panel' }).click();
+const stash = (page: Page) => page.getByRole('group', { name: 'Stash grid' });
+const backpack = (page: Page) => page.getByRole('group', { name: 'Backpack grid' });
+const loot = (page: Page) => page.getByRole('group', { name: 'Run loot grid' });
+const item = (bag: Locator, id: string) => bag.locator('[data-stack="' + id + '"]');
+
+async function clickOrTap(locator: Locator, mobile: boolean) {
+  if (mobile) await locator.tap();
+  else await locator.click();
+}
+async function drag(page: Page, source: Locator, target: Locator) {
+  await source.scrollIntoViewIfNeeded();
+  await target.scrollIntoViewIfNeeded();
+  const [from, to] = await Promise.all([source.boundingBox(), target.boundingBox()]);
+  if (!from || !to) throw new Error('Both inventory slots must be visible.');
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
+  await page.mouse.up();
+}
+
+test('walks, gifts, trades, equips, and resumes an extracted death run', async ({ page, isMobile }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('./');
+  await expect(page.getByRole('heading', { name: 'Lanternwake' })).toBeVisible();
+  const player = page.locator('img[src$="/player.webp"]');
+  const before = await player.evaluate(element => (element as HTMLElement).style.top);
+  const board = await page.locator('.world').boundingBox();
+  if (!board) throw new Error('Could not locate the map.');
+  const x = board.x + board.width * .51;
+  const y = board.y + board.height * .75;
+  if (isMobile) await page.touchscreen.tap(x, y);
+  else await page.mouse.click(x, y);
+  await expect.poll(async () => player.evaluate(element => (element as HTMLElement).style.top)).not.toBe(before);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await clickOrTap(page.getByRole('button', { name: 'Ivo', exact: true }), isMobile);
+  const dialogue = page.getByRole('dialog', { name: 'Ivo' });
+  await expect(dialogue).toBeVisible({ timeout: 12000 });
+  await clickOrTap(dialogue.getByRole('button', { name: 'Gift Nectar' }), isMobile);
+  await expect(dialogue.getByLabel('1 of 3 hearts')).toBeVisible();
+  await close(page);
+
+  const cabinet = await visit(page, 'Keepsakes');
+  await cabinet.getByRole('button', { name: 'Equip Star Chart' }).click();
+  await expect(cabinet.getByRole('button', { name: 'Unequip' })).toBeVisible();
+  await close(page);
+
+  const broker = await visit(page, 'Broker');
+  const pass = broker.locator('article').filter({ has: page.getByRole('heading', { name: 'Silk Pass' }) });
+  await pass.getByRole('button', { name: 'Buy', exact: true }).click();
+  await expect(pass.getByRole('button', { name: 'Packed' })).toBeDisabled();
+  await close(page);
+
+  const cargo = await visit(page, 'Stash');
+  await clickOrTap(item(backpack(page), 'bones'), isMobile);
+  await clickOrTap(stash(page).getByRole('button', { name: 'Stash slot 1', exact: true }), isMobile);
+  await expect(item(stash(page), 'bones')).toHaveAttribute('aria-label', 'Bones, 32');
+  await expect(item(backpack(page), 'bones')).toHaveCount(0);
+  await clickOrTap(item(stash(page), 'bones'), isMobile);
+  await clickOrTap(backpack(page).getByRole('button', { name: 'Backpack slot 1', exact: true }), isMobile);
+  await expect(item(backpack(page), 'bones')).toHaveAttribute('aria-label', 'Bones, 32');
+  await expect(cargo).toBeVisible();
+  await close(page);
+
+  const altar = await visit(page, 'Altar');
+  await altar.locator('article').filter({ has: page.getByRole('heading', { name: 'Ember' }) })
+    .getByRole('button', { name: 'Unlock' }).click();
+  await expect(altar.getByRole('heading', { name: 'Ember · Rank 1' })).toBeVisible();
+  await close(page);
+  const dice = await visit(page, 'Dice Box');
+  await dice.getByRole('button', { name: 'Equip Sundial' }).click();
+  await expect(dice.locator('article').filter({ hasText: 'Sundial' }).getByRole('button', { name: 'Equipped' })).toBeDisabled();
+  await close(page);
+
+  const gate = await visit(page, 'Run Gate');
+  await expect(gate.getByText('Temporary run simulator')).toBeVisible();
+  await expect(gate.locator('.loadout').getByText('Sundial')).toBeVisible();
+  await expect(gate.locator('.loadout').getByText('Star Chart')).toBeVisible();
+  await gate.getByRole('button', { name: /^Surface/ }).click();
+  await gate.getByRole('button', { name: /^Okay run/ }).click();
+  const results = page.getByRole('dialog', { name: 'Run Results' });
+  await expect(results.getByText('Okay run · Surface')).toBeVisible();
+  await expect(item(backpack(page), 'pass')).toHaveCount(0);
+  await expect(item(backpack(page), 'bones')).toHaveAttribute('aria-label', 'Bones, 32');
+  const earnedAshes = item(loot(page), 'ashes');
+  const carriedAshes = item(backpack(page), 'ashes');
+  if (isMobile) {
+    await clickOrTap(earnedAshes, true);
+    await clickOrTap(carriedAshes, true);
+  } else await drag(page, earnedAshes, carriedAshes);
+  await expect(carriedAshes).toHaveAttribute('aria-label', 'Ashes, 5');
+  await expect(earnedAshes).toHaveCount(0);
+  await page.reload();
+  await expect(results).toBeVisible();
+  await expect(carriedAshes).toHaveAttribute('aria-label', 'Ashes, 5');
+  await expect(earnedAshes).toHaveCount(0);
+  await results.getByRole('button', { name: 'Return to outpost' }).click();
+  await expect(results.getByText(/remaining loot stacks behind/)).toBeVisible();
+  await results.getByRole('button', { name: 'Keep looting' }).click();
+  await expect(results.getByRole('button', { name: 'Return to outpost' })).toBeVisible();
+  await results.getByRole('button', { name: 'Return to outpost' }).click();
+  await results.getByRole('button', { name: 'Leave remaining loot' }).click();
+  await expect(results).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('Bad and Successful runs consume or preserve keys according to the outcome', async ({ page }) => {
+  let fixture = newGame(1);
+  for (let seed = 1; seed < 90; seed++) {
+    fixture = newGame(seed);
+    insert(fixture.grids.backpack, 'backpack', 'pass', 1);
+    const trial = apply(fixture, { type: 'depart', route: 'underworld', outcome: 'success' });
+    if (trial.state.pending?.eventKey === null) break;
+  }
+  await page.addInitScript(({ key, value }) => {
+    if (!localStorage.getItem(key)) localStorage.setItem(key, value);
+  }, { key: saveKey, value: JSON.stringify(fixture) });
+  await page.goto('./');
+  const gate = await visit(page, 'Run Gate');
+  await gate.getByRole('button', { name: /^Successful run/ }).click();
+  const results = page.getByRole('dialog', { name: 'Run Results' });
+  await expect(results.getByText(/returned safely/)).toBeVisible();
+  await expect(item(backpack(page), 'pass')).toHaveCount(1);
+  await results.getByRole('button', { name: 'Return to outpost' }).click();
+  await results.getByRole('button', { name: 'Leave remaining loot' }).click();
+
+  await visit(page, 'Run Gate');
+  await gate.getByRole('button', { name: /^Bad run/ }).click();
+  await expect(results.getByText('Bad run · Underworld')).toBeVisible();
+  await expect(item(backpack(page), 'pass')).toHaveCount(0);
+  await expect(item(backpack(page), 'nectar')).toHaveCount(1);
+});
